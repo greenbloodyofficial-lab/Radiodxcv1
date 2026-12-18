@@ -32,6 +32,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -63,6 +64,7 @@ class RadioPlaybackService : MediaSessionService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
+    private lateinit var trackSelector: DefaultTrackSelector
     private var mediaSession: MediaSession? = null
     private lateinit var visualizerProcessor: PcmVisualizerAudioProcessor
 
@@ -124,14 +126,17 @@ class RadioPlaybackService : MediaSessionService() {
             .setKeepPostFor302Redirects(true)
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(10_000, 35_000, 1_200, 2_500)
+            .setBufferDurationsMs(6_000, 24_000, 1_000, 2_000)
             .build()
+
+        trackSelector = DefaultTrackSelector(this)
 
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(httpDataSourceFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
 
         player = ExoPlayer.Builder(this, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(mediaAudioAttributes, true)
@@ -330,6 +335,7 @@ class RadioPlaybackService : MediaSessionService() {
             app.preferencesRepository.preferencesFlow.collect { prefs ->
                 val prevNoisy = latestPrefs.autoPauseOnCallAndNoisy
                 val prevWifiGuard = latestPrefs.wifiOnlyStreaming
+                val prevLowData = latestPrefs.lowDataMode
                 latestPrefs = prefs
                 if (PlaybackStateBus.snapshot.value.sleepTimerRemainingSec == null) {
                     player.volume = prefs.playerVolume
@@ -338,8 +344,18 @@ class RadioPlaybackService : MediaSessionService() {
                     player.setHandleAudioBecomingNoisy(prefs.autoPauseOnCallAndNoisy)
                     player.setAudioAttributes(mediaAudioAttributes, prefs.autoPauseOnCallAndNoisy)
                 }
+                if (prevLowData != prefs.lowDataMode) {
+                    applyLowDataTrackSelection(prefs.lowDataMode)
+                }
                 if (!prevWifiGuard && prefs.wifiOnlyStreaming && player.isPlaying && !NetworkUsageHelper.isWifiConnected(this@RadioPlaybackService)) {
                     pauseForWifiGuard()
+                }
+                if (prefs.dataLimitEnabled &&
+                    prefs.dataLimitBytes > 0L &&
+                    PlaybackStateBus.snapshot.value.sessionDataBytes >= prefs.dataLimitBytes &&
+                    (player.isPlaying || player.playWhenReady)
+                ) {
+                    stopForDataLimit()
                 }
                 if (player.audioSessionId != 0) {
                     app.audioEffectsManager.attachToSession(player.audioSessionId, prefs)
@@ -390,20 +406,83 @@ class RadioPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun applyLowDataTrackSelection(lowData: Boolean) {
+        if (!::trackSelector.isInitialized) return
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .setMaxAudioBitrate(if (lowData) 64_000 else Int.MAX_VALUE)
+            .build()
+    }
+
+    private fun isDataLimitReached(): Boolean {
+        val limitBytes = latestPrefs.dataLimitBytes
+        return latestPrefs.dataLimitEnabled &&
+            limitBytes > 0L &&
+            PlaybackStateBus.snapshot.value.sessionDataBytes >= limitBytes
+    }
+
+    private fun stopForDataLimit() {
+        isUserPaused = true
+        reconnectJob?.cancel()
+        player.playWhenReady = false
+        player.pause()
+        (application as? HelaWaveApp)?.streamRecorderManager?.stopRecording()
+        val unitLabel = if (latestPrefs.dataLimitUnitMb) "MB" else "GB"
+        PlaybackStateBus.resetSpectrum()
+        PlaybackStateBus.updateSnapshot {
+            it.copy(
+                status = PlaybackStatus.PAUSED,
+                errorMessage = "Data limit (${latestPrefs.dataLimitValue} $unitLabel) reached. Radio stopped."
+            )
+        }
+    }
+
+    private fun selectPreferredUrl(station: StationEntity): String {
+        val primary = station.streamUrl
+        val fallback = station.fallbackUrl
+        if (latestPrefs.lowDataMode && !fallback.isNullOrBlank()) {
+            val fLower = fallback.lowercase()
+            val pLower = primary.lowercase()
+            val fallbackLooksLighter = (fLower.contains("aac") && !pLower.contains("aac")) ||
+                fLower.contains("32") || fLower.contains("48") || fLower.contains("64")
+            if (fallbackLooksLighter) return fallback
+        }
+        return primary
+    }
+
     private fun startDataUsageMonitor(app: HelaWaveApp) {
         dataMonitorJob?.cancel()
         dataMonitorJob = serviceScope.launch(Dispatchers.IO) {
             while (isActive) {
-                delay(3000L)
+                delay(2000L)
                 val nowRx = TrafficStats.getUidRxBytes(Process.myUid())
-                if (nowRx > 0L) {
-                    val delta = (nowRx - lastRxBytes).coerceAtLeast(0L)
+                val isPlayingNow = PlaybackStateBus.snapshot.value.status == PlaybackStatus.PLAYING
+                val delta = if (nowRx > 0L) {
+                    val diff = if (lastRxBytes > 0L) (nowRx - lastRxBytes).coerceAtLeast(0L) else 0L
                     lastRxBytes = nowRx
-                    if (delta > 0L && PlaybackStateBus.snapshot.value.status == PlaybackStatus.PLAYING) {
-                        PlaybackStateBus.updateSnapshot {
-                            it.copy(sessionDataBytes = it.sessionDataBytes + delta)
+                    diff
+                } else if (isPlayingNow) {
+                    val kbps = if (latestPrefs.lowDataMode) {
+                        (currentStation?.bitrateKbps ?: 64).coerceAtMost(64)
+                    } else {
+                        (currentStation?.bitrateKbps ?: 128).coerceAtLeast(32)
+                    }
+                    (kbps * 1000L / 8L) * 2L
+                } else {
+                    0L
+                }
+
+                if (delta > 0L && isPlayingNow) {
+                    val newSessionTotal = PlaybackStateBus.snapshot.value.sessionDataBytes + delta
+                    PlaybackStateBus.updateSnapshot {
+                        it.copy(sessionDataBytes = newSessionTotal)
+                    }
+                    app.radioRepository.addDataBytesUsed(delta)
+
+                    val limitBytes = latestPrefs.dataLimitBytes
+                    if (latestPrefs.dataLimitEnabled && limitBytes > 0L && newSessionTotal >= limitBytes) {
+                        serviceScope.launch(Dispatchers.Main.immediate) {
+                            stopForDataLimit()
                         }
-                        app.radioRepository.addDataBytesUsed(delta)
                     }
                 }
             }
@@ -571,6 +650,10 @@ class RadioPlaybackService : MediaSessionService() {
 
     private fun resumePlayback(app: HelaWaveApp) {
         PlaybackStateBus.onStopClipRequested?.invoke()
+        if (isDataLimitReached()) {
+            stopForDataLimit()
+            return
+        }
         if (latestPrefs.wifiOnlyStreaming && !NetworkUsageHelper.isWifiConnected(this)) {
             pauseForWifiGuard()
             return
@@ -597,7 +680,7 @@ class RadioPlaybackService : MediaSessionService() {
             PlaybackStateBus.updateSnapshot {
                 it.copy(status = PlaybackStatus.BUFFERING, errorMessage = null)
             }
-            prepareAndPlayStationUrl(station, station.streamUrl)
+            prepareAndPlayStationUrl(station, selectPreferredUrl(station))
         } else if (player.mediaItemCount > 0) {
             player.playWhenReady = true
             player.play()
@@ -616,11 +699,22 @@ class RadioPlaybackService : MediaSessionService() {
     private fun playStation(station: StationEntity, app: HelaWaveApp) {
         PlaybackStateBus.onStopClipRequested?.invoke()
         reconnectJob?.cancel()
-        isUserPaused = false
         currentStation = station
+        if (isDataLimitReached()) {
+            PlaybackStateBus.updateSnapshot {
+                it.copy(
+                    activeStation = station,
+                    bitrateInfo = "${station.bitrateKbps} kbps • ${station.codec}"
+                )
+            }
+            stopForDataLimit()
+            return
+        }
+        isUserPaused = false
         triedFallback = false
         retryCount = 0
         player.volume = latestPrefs.playerVolume
+        applyLowDataTrackSelection(latestPrefs.lowDataMode)
 
         if (!NetworkUsageHelper.isNetworkAvailable(this)) {
             PlaybackStateBus.resetSpectrum()

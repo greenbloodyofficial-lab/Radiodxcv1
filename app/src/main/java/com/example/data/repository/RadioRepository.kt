@@ -344,4 +344,7 @@ class RadioRepository(
     suspend fun setAutoPauseOnNoisy(enabled: Boolean) = prefs.setAutoPauseOnNoisy(enabled)
     suspend fun addDataBytesUsed(deltaBytes: Long) = prefs.addDataBytesUsed(deltaBytes)
     suspend fun resetDataBytesUsed() = prefs.resetDataBytesUsed()
+    suspend fun setDataLimit(enabled: Boolean, value: Int, unitMb: Boolean) =
+        prefs.setDataLimit(enabled, value, unitMb)
+    suspend fun setLowDataMode(enabled: Boolean) = prefs.setLowDataMode(enabled)
 }

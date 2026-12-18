@@ -33,8 +33,20 @@ data class UserAudioPreferences(
     val wifiOnlyStreaming: Boolean = false,
     val autoPauseOnCallAndNoisy: Boolean = true,
     val totalDataBytesUsed: Long = 0L,
+    val dataLimitEnabled: Boolean = false,
+    val dataLimitValue: Int = 500,
+    val dataLimitUnitMb: Boolean = true,
+    val lowDataMode: Boolean = false,
     val lastStationId: String = "rangiri_sl"
-)
+) {
+    val dataLimitBytes: Long
+        get() = if (!dataLimitEnabled) {
+            0L
+        } else {
+            val multiplier = if (dataLimitUnitMb) 1024L * 1024L else 1024L * 1024L * 1024L
+            dataLimitValue.coerceAtLeast(1).toLong() * multiplier
+        }
+}
 
 class PreferencesRepository(private val context: Context) {
 
@@ -54,6 +66,10 @@ class PreferencesRepository(private val context: Context) {
         val WIFI_ONLY_STREAMING = booleanPreferencesKey("wifi_only_streaming")
         val AUTO_PAUSE_NOISY = booleanPreferencesKey("auto_pause_noisy")
         val TOTAL_DATA_BYTES = longPreferencesKey("total_data_bytes")
+        val DATA_LIMIT_ENABLED = booleanPreferencesKey("data_limit_enabled")
+        val DATA_LIMIT_VALUE = intPreferencesKey("data_limit_value")
+        val DATA_LIMIT_UNIT_MB = booleanPreferencesKey("data_limit_unit_mb")
+        val LOW_DATA_MODE = booleanPreferencesKey("low_data_mode")
         val LAST_STATION_ID = stringPreferencesKey("last_station_id")
     }
 
@@ -83,6 +99,10 @@ class PreferencesRepository(private val context: Context) {
             wifiOnlyStreaming = prefs[Keys.WIFI_ONLY_STREAMING] ?: false,
             autoPauseOnCallAndNoisy = prefs[Keys.AUTO_PAUSE_NOISY] ?: true,
             totalDataBytesUsed = (prefs[Keys.TOTAL_DATA_BYTES] ?: 0L).coerceAtLeast(0L),
+            dataLimitEnabled = prefs[Keys.DATA_LIMIT_ENABLED] ?: false,
+            dataLimitValue = (prefs[Keys.DATA_LIMIT_VALUE] ?: 500).coerceAtLeast(1),
+            dataLimitUnitMb = prefs[Keys.DATA_LIMIT_UNIT_MB] ?: true,
+            lowDataMode = prefs[Keys.LOW_DATA_MODE] ?: false,
             lastStationId = prefs[Keys.LAST_STATION_ID] ?: "rangiri_sl"
         )
     }
@@ -152,6 +172,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun resetDataBytesUsed() {
         context.dataStore.edit { it[Keys.TOTAL_DATA_BYTES] = 0L }
+    }
+
+    suspend fun setDataLimit(enabled: Boolean, value: Int, unitMb: Boolean) {
+        context.dataStore.edit {
+            it[Keys.DATA_LIMIT_ENABLED] = enabled
+            it[Keys.DATA_LIMIT_VALUE] = value.coerceAtLeast(1)
+            it[Keys.DATA_LIMIT_UNIT_MB] = unitMb
+        }
+    }
+
+    suspend fun setLowDataMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LOW_DATA_MODE] = enabled }
     }
 
     suspend fun setLastStationId(stationId: String) {

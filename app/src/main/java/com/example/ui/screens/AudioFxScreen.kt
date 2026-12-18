@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +37,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,6 +52,8 @@ import com.example.ui.RadioMainUiState
 import com.example.ui.components.LiquidGlassSectionHeader
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.NeonAudioVisualizer
+import com.example.ui.components.bouncePressScale
+import com.example.ui.components.scrollItemFluidMotion
 import com.example.ui.theme.GlassBaseLow
 import com.example.ui.theme.GlassRimSoft
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -80,8 +85,10 @@ fun AudioFxScreen(
     val neon = LocalNeonPalette.current
     val prefs = uiState.preferences
     val isPlaying = uiState.playback.status == PlaybackStatus.PLAYING
+    val listState = rememberLazyListState()
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(
             start = 14.dp,
             end = 14.dp,
@@ -93,7 +100,9 @@ fun AudioFxScreen(
     ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .scrollItemFluidMotion(listState, 0),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -111,11 +120,15 @@ fun AudioFxScreen(
                     )
                 }
 
+                val resetIx = remember { MutableInteractionSource() }
                 OutlinedButton(
                     onClick = onResetFlat,
+                    interactionSource = resetIx,
                     shape = CircleShape,
                     border = BorderStroke(1.dp, neon.primary.copy(alpha = 0.6f)),
-                    modifier = Modifier.testTag("reset_eq_button")
+                    modifier = Modifier
+                        .bouncePressScale(resetIx, pressedScale = 0.92f)
+                        .testTag("reset_eq_button")
                 ) {
                     Icon(Icons.Default.RestartAlt, contentDescription = null, tint = neon.primary, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -126,7 +139,10 @@ fun AudioFxScreen(
 
         // Live Visualizer & Master Volume Card
         item {
-            LiquidGlassSurface(isHighlighted = isPlaying) {
+            LiquidGlassSurface(
+                isHighlighted = isPlaying,
+                modifier = Modifier.scrollItemFluidMotion(listState, 1)
+            ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -191,7 +207,7 @@ fun AudioFxScreen(
 
         // 5-Band Equalizer Card
         item {
-            LiquidGlassSurface {
+            LiquidGlassSurface(modifier = Modifier.scrollItemFluidMotion(listState, 2)) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -229,10 +245,12 @@ fun AudioFxScreen(
                     ) {
                         EqualizerPreset.entries.filter { it != EqualizerPreset.CUSTOM }.forEach { preset ->
                             val selected = prefs.eqPreset == preset
+                            val chipIx = remember { MutableInteractionSource() }
                             FilterChip(
                                 selected = selected,
                                 onClick = { onSelectPreset(preset) },
                                 enabled = prefs.eqEnabled,
+                                interactionSource = chipIx,
                                 label = {
                                     Text(
                                         text = preset.displayName,
@@ -253,7 +271,9 @@ fun AudioFxScreen(
                                     selectedBorderColor = neon.primary
                                 ),
                                 shape = CircleShape,
-                                modifier = Modifier.testTag("eq_preset_${preset.name.lowercase()}")
+                                modifier = Modifier
+                                    .bouncePressScale(chipIx, pressedScale = 0.92f)
+                                    .testTag("eq_preset_${preset.name.lowercase()}")
                             )
                         }
                     }
@@ -300,7 +320,7 @@ fun AudioFxScreen(
 
         // Bass Boost, Virtualizer & Loudness Card
         item {
-            LiquidGlassSurface {
+            LiquidGlassSurface(modifier = Modifier.scrollItemFluidMotion(listState, 3)) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     LiquidGlassSectionHeader(title = "Bass, Surround & Loudness")
                     Spacer(modifier = Modifier.height(12.dp))

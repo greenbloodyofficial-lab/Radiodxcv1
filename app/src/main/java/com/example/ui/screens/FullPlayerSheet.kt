@@ -6,6 +6,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +85,7 @@ import com.example.ui.components.LiveBadgePill
 import com.example.ui.components.NeonAudioVisualizer
 import com.example.ui.components.PulsingHaloRing
 import com.example.ui.components.StationArtwork
+import com.example.ui.components.bouncePressScale
 import com.example.ui.theme.DeepVoid
 import com.example.ui.theme.GlassBaseLow
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -145,9 +147,13 @@ fun FullPlayerPane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (showCloseButton) {
+                    val closeIx = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.testTag("close_full_player_button")
+                        interactionSource = closeIx,
+                        modifier = Modifier
+                            .bouncePressScale(closeIx, pressedScale = 0.86f)
+                            .testTag("close_full_player_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.KeyboardArrowDown,
@@ -167,9 +173,13 @@ fun FullPlayerPane(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val themeIx = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onCycleTheme,
-                        modifier = Modifier.testTag("full_player_theme_button")
+                        interactionSource = themeIx,
+                        modifier = Modifier
+                            .bouncePressScale(themeIx, pressedScale = 0.86f)
+                            .testTag("full_player_theme_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Palette,
@@ -178,9 +188,13 @@ fun FullPlayerPane(
                             modifier = Modifier.size(21.dp)
                         )
                     }
+                    val carIx = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = { onToggleCarMode(!isCarMode) },
-                        modifier = Modifier.testTag("toggle_car_mode_button")
+                        interactionSource = carIx,
+                        modifier = Modifier
+                            .bouncePressScale(carIx, pressedScale = 0.86f)
+                            .testTag("toggle_car_mode_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.DirectionsCar,
@@ -332,9 +346,13 @@ fun FullPlayerPane(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val randomIx = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onRandomStation,
-                    modifier = Modifier.testTag("player_random_button")
+                    interactionSource = randomIx,
+                    modifier = Modifier
+                        .bouncePressScale(randomIx, pressedScale = 0.86f)
+                        .testTag("player_random_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Shuffle,
@@ -344,12 +362,15 @@ fun FullPlayerPane(
                     )
                 }
 
+                val prevIx = remember { MutableInteractionSource() }
                 Surface(
                     onClick = onPrevious,
+                    interactionSource = prevIx,
                     shape = CircleShape,
                     color = GlassBaseLow,
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                     modifier = Modifier
+                        .bouncePressScale(prevIx, pressedScale = 0.88f)
                         .size(if (isCarMode) 68.dp else 54.dp)
                         .testTag("player_previous_button")
                 ) {
@@ -363,11 +384,14 @@ fun FullPlayerPane(
                     }
                 }
 
+                val playIx = remember { MutableInteractionSource() }
                 Surface(
                     onClick = onPlayPause,
+                    interactionSource = playIx,
                     shape = CircleShape,
                     color = neon.primary,
                     modifier = Modifier
+                        .bouncePressScale(playIx, pressedScale = 0.88f)
                         .size(if (isCarMode) 90.dp else 74.dp)
                         .testTag("player_play_pause_button")
                 ) {
@@ -389,12 +413,15 @@ fun FullPlayerPane(
                     }
                 }
 
+                val nextIx = remember { MutableInteractionSource() }
                 Surface(
                     onClick = onNext,
+                    interactionSource = nextIx,
                     shape = CircleShape,
                     color = GlassBaseLow,
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                     modifier = Modifier
+                        .bouncePressScale(nextIx, pressedScale = 0.88f)
                         .size(if (isCarMode) 68.dp else 54.dp)
                         .testTag("player_next_button")
                 ) {
@@ -408,9 +435,13 @@ fun FullPlayerPane(
                     }
                 }
 
+                val reconnectIx = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onReconnectStream,
-                    modifier = Modifier.testTag("player_reconnect_button")
+                    interactionSource = reconnectIx,
+                    modifier = Modifier
+                        .bouncePressScale(reconnectIx, pressedScale = 0.86f)
+                        .testTag("player_reconnect_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
@@ -435,9 +466,13 @@ fun FullPlayerPane(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (station != null) {
+                        val favIx = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = { onToggleFavorite(station.id) },
-                            modifier = Modifier.testTag("full_player_favorite_button")
+                            interactionSource = favIx,
+                            modifier = Modifier
+                                .bouncePressScale(favIx, pressedScale = 0.85f)
+                                .testTag("full_player_favorite_button")
                         ) {
                             Icon(
                                 imageVector = if (station.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -448,9 +483,13 @@ fun FullPlayerPane(
                         }
                     }
 
+                    val recIx = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onToggleRecording,
-                        modifier = Modifier.testTag("full_player_record_button")
+                        interactionSource = recIx,
+                        modifier = Modifier
+                            .bouncePressScale(recIx, pressedScale = 0.85f)
+                            .testTag("full_player_record_button")
                     ) {
                         Icon(
                             imageVector = if (uiState.playback.isRecording) Icons.Default.Stop else Icons.Default.RadioButtonChecked,
@@ -460,9 +499,13 @@ fun FullPlayerPane(
                         )
                     }
 
+                    val sleepIx = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = { showSleepPicker = true },
-                        modifier = Modifier.testTag("full_player_sleep_button")
+                        interactionSource = sleepIx,
+                        modifier = Modifier
+                            .bouncePressScale(sleepIx, pressedScale = 0.85f)
+                            .testTag("full_player_sleep_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Bedtime,
@@ -472,9 +515,13 @@ fun FullPlayerPane(
                         )
                     }
 
+                    val eqIx = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onOpenEqualizer,
-                        modifier = Modifier.testTag("full_player_eq_button")
+                        interactionSource = eqIx,
+                        modifier = Modifier
+                            .bouncePressScale(eqIx, pressedScale = 0.85f)
+                            .testTag("full_player_eq_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Equalizer,
@@ -485,9 +532,13 @@ fun FullPlayerPane(
                     }
 
                     if (station != null) {
+                        val shareIx = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = { onShareStation(station) },
-                            modifier = Modifier.testTag("full_player_share_button")
+                            interactionSource = shareIx,
+                            modifier = Modifier
+                                .bouncePressScale(shareIx, pressedScale = 0.85f)
+                                .testTag("full_player_share_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,

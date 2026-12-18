@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -87,6 +88,7 @@ import com.example.data.model.RecordedClipEntity
 import com.example.ui.components.AmoledLiquidBackground
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.StationArtwork
+import com.example.ui.components.bouncePressScale
 import com.example.ui.screens.AddCustomStationDialog
 import com.example.ui.screens.AudioFxScreen
 import com.example.ui.screens.DhammaScheduleScreen
@@ -519,6 +521,8 @@ private fun DxcradioNavHost(
                 onToggleAutoReconnect = viewModel::setAutoReconnect,
                 onToggleWifiOnly = viewModel::setWifiOnlyStreaming,
                 onToggleAutoPauseNoisy = viewModel::setAutoPauseOnNoisy,
+                onSetDataLimit = viewModel::setDataLimit,
+                onSetLowDataMode = viewModel::setLowDataMode,
                 onResetDataUsage = viewModel::resetDataUsageCounter,
                 onToggleCarMode = viewModel::setCarModeDefault,
                 onSyncDirectory = viewModel::syncDirectory,
@@ -605,9 +609,13 @@ private fun MiniPlayerCapsule(
             }
 
             if (station != null) {
+                val favInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onToggleFavorite,
-                    modifier = Modifier.testTag("mini_favorite_button")
+                    interactionSource = favInteraction,
+                    modifier = Modifier
+                        .bouncePressScale(favInteraction, 0.84f)
+                        .testTag("mini_favorite_button")
                 ) {
                     Icon(
                         imageVector = if (station.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -618,9 +626,13 @@ private fun MiniPlayerCapsule(
                 }
             }
 
+            val playInteraction = remember { MutableInteractionSource() }
             IconButton(
                 onClick = onPlayPause,
-                modifier = Modifier.testTag("mini_play_pause_button")
+                interactionSource = playInteraction,
+                modifier = Modifier
+                    .bouncePressScale(playInteraction, 0.84f)
+                    .testTag("mini_play_pause_button")
             ) {
                 if (isBuffering) {
                     CircularProgressIndicator(
@@ -638,9 +650,13 @@ private fun MiniPlayerCapsule(
                 }
             }
 
+            val nextInteraction = remember { MutableInteractionSource() }
             IconButton(
                 onClick = onNext,
-                modifier = Modifier.testTag("mini_next_button")
+                interactionSource = nextInteraction,
+                modifier = Modifier
+                    .bouncePressScale(nextInteraction, 0.84f)
+                    .testTag("mini_next_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.SkipNext,
@@ -675,13 +691,16 @@ private fun LiquidGlassCapsuleNavBar(
         ) {
             tabs.forEach { tab ->
                 val selected = isSelected(tab)
+                val tabInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = { onSelectTab(tab.route) },
+                    interactionSource = tabInteraction,
                     shape = CircleShape,
                     color = if (selected) neon.primary.copy(alpha = 0.22f) else Color.Transparent,
                     border = if (selected) BorderStroke(1.dp, neon.primary.copy(alpha = 0.65f)) else null,
                     modifier = Modifier
                         .weight(1f)
+                        .bouncePressScale(tabInteraction, 0.90f)
                         .testTag(tab.tag)
                 ) {
                     Column(

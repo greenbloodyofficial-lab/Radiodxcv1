@@ -5,9 +5,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +50,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -65,9 +74,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +104,8 @@ import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.LiveBadgePill
 import com.example.ui.components.NeonAudioVisualizer
 import com.example.ui.components.StationArtwork
+import com.example.ui.components.bouncePressScale
+import com.example.ui.components.gridItemFluidMotion
 import com.example.ui.theme.GlassBaseLow
 import com.example.ui.theme.GlassRimSoft
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -101,6 +114,7 @@ import com.example.ui.theme.LocalNeonPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun StationsScreen(
@@ -148,6 +162,11 @@ fun StationsScreen(
         artworkTargetStationId = null
     }
 
+    val gridState = rememberLazyGridState()
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollTop by remember { derivedStateOf { gridState.firstVisibleItemIndex >= 4 } }
+    val prefs = uiState.preferences
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isCompactFourGrid = compactMode && !reorderMode
         val columns = when {
@@ -157,122 +176,149 @@ fun StationsScreen(
             else -> 4
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            contentPadding = PaddingValues(
-                start = if (isCompactFourGrid) 10.dp else 12.dp,
-                end = if (isCompactFourGrid) 10.dp else 12.dp,
-                top = 6.dp,
-                bottom = bottomContentPadding
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactFourGrid) 8.dp else 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (isCompactFourGrid) 7.dp else 10.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // Top Brand Header with DXCRADIO Logo + Quick Action Buttons
-            item(span = { GridItemSpan(columns) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_dxcradio_logo),
-                            contentDescription = "DXCRADIO Logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "DXCRADIO",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Sinhala & Buddhist • ${uiState.filteredStations.size} Channels",
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+        val gridHeaderCount = 3 +
+            (if (reorderMode) 1 else 0) +
+            (if (showSearchBar || uiState.searchQuery.isNotEmpty()) 1 else 0) +
+            (if (activeStation != null) 1 else 0)
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { showSearchBar = !showSearchBar },
-                            modifier = Modifier.testTag("toggle_search_button")
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(columns),
+                contentPadding = PaddingValues(
+                    start = if (isCompactFourGrid) 10.dp else 12.dp,
+                    end = if (isCompactFourGrid) 10.dp else 12.dp,
+                    top = 6.dp,
+                    bottom = bottomContentPadding
+                ),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactFourGrid) 8.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isCompactFourGrid) 7.dp else 10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                // Top Brand Header with DXCRADIO Logo + Quick Action Buttons
+                item(span = { GridItemSpan(columns) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Search Channels",
-                                tint = if (showSearchBar || uiState.searchQuery.isNotEmpty()) neon.primary else TextPrimary,
-                                modifier = Modifier.size(20.dp)
+                            Image(
+                                painter = painterResource(id = R.drawable.img_dxcradio_logo),
+                                contentDescription = "DXCRADIO Logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                             )
-                        }
-                        IconButton(
-                            onClick = { reorderMode = !reorderMode },
-                            modifier = Modifier.testTag("toggle_reorder_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.SwapVert,
-                                contentDescription = "Reorder & Edit Artwork",
-                                tint = if (reorderMode) neon.secondary else TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { onToggleCompactMode(!compactMode) },
-                            modifier = Modifier.testTag("toggle_grid_density_button")
-                        ) {
-                            Icon(
-                                imageVector = if (compactMode) Icons.Default.ViewAgenda else Icons.Default.GridView,
-                                contentDescription = "Switch Grid Density",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onSyncDirectory,
-                            modifier = Modifier.testTag("sync_directory_button")
-                        ) {
-                            if (uiState.isSyncingDirectory) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = neon.primary,
-                                    strokeWidth = 2.dp
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "DXCRADIO",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Refresh Channels",
-                                    tint = neon.primary,
-                                    modifier = Modifier.size(20.dp)
+                                Text(
+                                    text = "Sinhala & Buddhist • ${uiState.filteredStations.size} Channels",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = onOpenAddCustomDialog,
-                            modifier = Modifier.testTag("add_custom_station_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add Custom URL",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(21.dp)
-                            )
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val searchBtnIx = remember { MutableInteractionSource() }
+                            IconButton(
+                                onClick = { showSearchBar = !showSearchBar },
+                                interactionSource = searchBtnIx,
+                                modifier = Modifier
+                                    .bouncePressScale(searchBtnIx, pressedScale = 0.86f)
+                                    .testTag("toggle_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Search Channels",
+                                    tint = if (showSearchBar || uiState.searchQuery.isNotEmpty()) neon.primary else TextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            val reorderBtnIx = remember { MutableInteractionSource() }
+                            IconButton(
+                                onClick = { reorderMode = !reorderMode },
+                                interactionSource = reorderBtnIx,
+                                modifier = Modifier
+                                    .bouncePressScale(reorderBtnIx, pressedScale = 0.86f)
+                                    .testTag("toggle_reorder_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapVert,
+                                    contentDescription = "Reorder & Edit Artwork",
+                                    tint = if (reorderMode) neon.secondary else TextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            val densityBtnIx = remember { MutableInteractionSource() }
+                            IconButton(
+                                onClick = { onToggleCompactMode(!compactMode) },
+                                interactionSource = densityBtnIx,
+                                modifier = Modifier
+                                    .bouncePressScale(densityBtnIx, pressedScale = 0.86f)
+                                    .testTag("toggle_grid_density_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (compactMode) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                                    contentDescription = "Switch Grid Density",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            val syncBtnIx = remember { MutableInteractionSource() }
+                            IconButton(
+                                onClick = onSyncDirectory,
+                                interactionSource = syncBtnIx,
+                                modifier = Modifier
+                                    .bouncePressScale(syncBtnIx, pressedScale = 0.86f)
+                                    .testTag("sync_directory_button")
+                            ) {
+                                if (uiState.isSyncingDirectory) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = neon.primary,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Refresh Channels",
+                                        tint = neon.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            val addBtnIx = remember { MutableInteractionSource() }
+                            IconButton(
+                                onClick = onOpenAddCustomDialog,
+                                interactionSource = addBtnIx,
+                                modifier = Modifier
+                                    .bouncePressScale(addBtnIx, pressedScale = 0.86f)
+                                    .testTag("add_custom_station_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Add Custom URL",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
             // Reorder Mode Banner
             if (reorderMode) {
@@ -385,6 +431,40 @@ fun StationsScreen(
                                             fontSize = 10.sp,
                                             maxLines = 1
                                         )
+                                        if (prefs.lowDataMode) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color(0xFF30D158).copy(alpha = 0.2f),
+                                                border = BorderStroke(0.8.dp, Color(0xFF30D158).copy(alpha = 0.65f))
+                                            ) {
+                                                Text(
+                                                    text = "LOW DATA",
+                                                    color = Color(0xFF30D158),
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        if (prefs.dataLimitEnabled) {
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = neon.secondary.copy(alpha = 0.18f),
+                                                border = BorderStroke(0.8.dp, neon.secondary.copy(alpha = 0.65f))
+                                            ) {
+                                                Text(
+                                                    text = "LIMIT",
+                                                    color = neon.secondary,
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                     Spacer(modifier = Modifier.height(3.dp))
                                     Text(
@@ -404,9 +484,13 @@ fun StationsScreen(
                                     )
                                 }
 
+                                val heroRecIx = remember { MutableInteractionSource() }
                                 IconButton(
                                     onClick = onToggleRecording,
-                                    modifier = Modifier.testTag("hero_record_button")
+                                    interactionSource = heroRecIx,
+                                    modifier = Modifier
+                                        .bouncePressScale(heroRecIx, pressedScale = 0.86f)
+                                        .testTag("hero_record_button")
                                 ) {
                                     Icon(
                                         imageVector = if (uiState.playback.isRecording) Icons.Default.Stop else Icons.Default.RadioButtonChecked,
@@ -416,11 +500,14 @@ fun StationsScreen(
                                     )
                                 }
 
+                                val heroPlayIx = remember { MutableInteractionSource() }
                                 Surface(
                                     onClick = onTogglePlayPause,
+                                    interactionSource = heroPlayIx,
                                     shape = CircleShape,
                                     color = neon.primary,
                                     modifier = Modifier
+                                        .bouncePressScale(heroPlayIx, pressedScale = 0.89f)
                                         .size(48.dp)
                                         .testTag("hero_play_pause_button")
                                 ) {
@@ -556,9 +643,11 @@ fun StationsScreen(
                 ) {
                     StationFilter.entries.forEach { filter ->
                         val selected = uiState.selectedFilter == filter
+                        val chipIx = remember { MutableInteractionSource() }
                         FilterChip(
                             selected = selected,
                             onClick = { onSelectFilter(filter) },
+                            interactionSource = chipIx,
                             label = {
                                 Text(
                                     text = filter.label,
@@ -579,7 +668,9 @@ fun StationsScreen(
                                 selectedBorderColor = neon.primary
                             ),
                             shape = CircleShape,
-                            modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                            modifier = Modifier
+                                .bouncePressScale(chipIx, pressedScale = 0.92f)
+                                .testTag("filter_chip_${filter.name.lowercase()}")
                         )
                     }
                 }
@@ -610,6 +701,15 @@ fun StationsScreen(
                 itemsIndexed(uiState.filteredStations, key = { _, item -> item.id }) { idx, station ->
                     val isCurrent = activeStation?.id == station.id
                     val isStationPlaying = isCurrent && isPlaying
+                    val itemGridIndex = gridHeaderCount + idx
+                    val scrollMotionMod = Modifier
+                        .animateItem(
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
+                        .gridItemFluidMotion(gridState, itemGridIndex)
                     val pickLogoAction = {
                         artworkTargetStationId = station.id
                         logoPickerLauncher.launch(
@@ -621,7 +721,8 @@ fun StationsScreen(
                             station = station,
                             isCurrent = isCurrent,
                             isPlaying = isStationPlaying,
-                            onClick = { onPlayStation(station) }
+                            onClick = { onPlayStation(station) },
+                            modifier = scrollMotionMod
                         )
                     } else {
                         DetailedStationCard(
@@ -637,7 +738,51 @@ fun StationsScreen(
                             onPickLogo = pickLogoAction,
                             onToggleFavorite = { onToggleFavorite(station.id) },
                             onShare = { onShareStation(station) },
-                            onDeleteCustom = { onDeleteCustomStation(station.id) }
+                            onDeleteCustom = { onDeleteCustomStation(station.id) },
+                            modifier = scrollMotionMod
+                        )
+                    }
+                }
+            }
+        }
+
+            // Floating Liquid Glass "Top" Quick-Scroll Pill
+            AnimatedVisibility(
+                visible = showScrollTop,
+                enter = fadeIn() + scaleIn(
+                    initialScale = 0.78f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                ),
+                exit = fadeOut() + scaleOut(targetScale = 0.78f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = bottomContentPadding + 8.dp)
+            ) {
+                LiquidGlassSurface(
+                    isHighlighted = true,
+                    isFrostedDock = true,
+                    shape = CircleShape,
+                    onClick = {
+                        coroutineScope.launch { gridState.animateScrollToItem(0) }
+                    },
+                    modifier = Modifier.testTag("stations_scroll_top_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = "Scroll to Top",
+                            tint = neon.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Top",
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -653,11 +798,14 @@ private fun QuickActionPill(
     accent: Color,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = CircleShape,
         color = GlassBaseLow,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f))
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
+        modifier = Modifier.bouncePressScale(interactionSource, pressedScale = 0.91f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -675,7 +823,8 @@ private fun CompactStationTile(
     station: StationEntity,
     isCurrent: Boolean,
     isPlaying: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val neon = LocalNeonPalette.current
     val catColor = when (station.category) {
@@ -688,7 +837,7 @@ private fun CompactStationTile(
         isHighlighted = isCurrent,
         shape = RoundedCornerShape(16.dp),
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("station_card_${station.id}")
     ) {
@@ -776,7 +925,8 @@ private fun DetailedStationCard(
     onPickLogo: () -> Unit,
     onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
-    onDeleteCustom: () -> Unit
+    onDeleteCustom: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val neon = LocalNeonPalette.current
     val categoryColor = when (station.category) {
@@ -789,7 +939,7 @@ private fun DetailedStationCard(
         isHighlighted = isCurrent,
         shape = RoundedCornerShape(22.dp),
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("station_card_${station.id}")
     ) {

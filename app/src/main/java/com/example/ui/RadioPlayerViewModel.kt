@@ -819,10 +819,48 @@ class RadioPlayerViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch { repository.setAutoPauseOnNoisy(enabled) }
     }
 
+    fun setDataLimit(enabled: Boolean, value: Int, unitMb: Boolean) {
+        viewModelScope.launch {
+            val safeValue = value.coerceAtLeast(1)
+            repository.setDataLimit(enabled, safeValue, unitMb)
+            val multiplier = if (unitMb) 1024L * 1024L else 1024L * 1024L * 1024L
+            val newLimitBytes = safeValue.toLong() * multiplier
+            if (!enabled || PlaybackStateBus.snapshot.value.sessionDataBytes < newLimitBytes) {
+                PlaybackStateBus.updateSnapshot {
+                    if (it.errorMessage?.contains("Data limit", ignoreCase = true) == true) {
+                        it.copy(errorMessage = null)
+                    } else it
+                }
+            }
+            val unitLabel = if (unitMb) "MB" else "GB"
+            _toastMessage.value = if (enabled) {
+                "Auto-stop data limit set to $safeValue $unitLabel"
+            } else {
+                "Data limit disabled"
+            }
+        }
+    }
+
+    fun setLowDataMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setLowDataMode(enabled)
+            _toastMessage.value = if (enabled) {
+                "Low Data Mode enabled (minimal mobile data usage)"
+            } else {
+                "Standard high-quality audio streaming restored"
+            }
+        }
+    }
+
     fun resetDataUsageCounter() {
         viewModelScope.launch {
             repository.resetDataBytesUsed()
-            PlaybackStateBus.updateSnapshot { it.copy(sessionDataBytes = 0L) }
+            PlaybackStateBus.updateSnapshot {
+                it.copy(
+                    sessionDataBytes = 0L,
+                    errorMessage = if (it.errorMessage?.contains("Data limit", ignoreCase = true) == true) null else it.errorMessage
+                )
+            }
             _toastMessage.value = "Data usage counter reset"
         }
     }

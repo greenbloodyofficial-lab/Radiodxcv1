@@ -30,15 +30,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -79,10 +83,98 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * iOS 26 Dark Frosted Liquid Glass container on AMOLED Black:
- * - Spring press-scale micro-interaction when clickable
+ * Spring physics press-bounce modifier for buttons, chips, icon controls, and nav pills.
+ */
+fun Modifier.bouncePressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.92f
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "btnBounceScale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * GPU-accelerated liquid depth & scale animation as LazyColumn items scroll through the viewport.
+ */
+fun Modifier.scrollItemFluidMotion(
+    listState: LazyListState,
+    itemIndex: Int
+): Modifier = composed {
+    val transformState by remember(listState, itemIndex) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+                ?: return@derivedStateOf 1f to 1f
+            val vpStart = layoutInfo.viewportStartOffset.toFloat()
+            val vpEnd = layoutInfo.viewportEndOffset.toFloat()
+            val vpHeight = (vpEnd - vpStart).coerceAtLeast(1f)
+            val itemTop = itemInfo.offset.toFloat()
+            val itemBottom = itemTop + itemInfo.size.toFloat()
+
+            val bottomReveal = ((vpEnd - itemTop) / (vpHeight * 0.24f)).coerceIn(0f, 1f)
+            val topReveal = ((itemBottom - vpStart) / (vpHeight * 0.16f)).coerceIn(0f, 1f)
+            val visibility = minOf(bottomReveal, topReveal)
+            val scale = 0.93f + 0.07f * visibility
+            val alpha = 0.68f + 0.32f * visibility
+            scale to alpha
+        }
+    }
+    this.graphicsLayer {
+        scaleX = transformState.first
+        scaleY = transformState.first
+        alpha = transformState.second
+    }
+}
+
+/**
+ * GPU-accelerated liquid depth & scale animation as LazyVerticalGrid items scroll through the viewport.
+ */
+fun Modifier.gridItemFluidMotion(
+    gridState: LazyGridState,
+    itemIndex: Int
+): Modifier = composed {
+    val transformState by remember(gridState, itemIndex) {
+        derivedStateOf {
+            val layoutInfo = gridState.layoutInfo
+            val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+                ?: return@derivedStateOf 1f to 1f
+            val vpStart = layoutInfo.viewportStartOffset.toFloat()
+            val vpEnd = layoutInfo.viewportEndOffset.toFloat()
+            val vpHeight = (vpEnd - vpStart).coerceAtLeast(1f)
+            val itemTop = itemInfo.offset.y.toFloat()
+            val itemBottom = itemTop + itemInfo.size.height.toFloat()
+
+            val bottomReveal = ((vpEnd - itemTop) / (vpHeight * 0.22f)).coerceIn(0f, 1f)
+            val topReveal = ((itemBottom - vpStart) / (vpHeight * 0.14f)).coerceIn(0f, 1f)
+            val visibility = minOf(bottomReveal, topReveal)
+            val scale = 0.91f + 0.09f * visibility
+            val alpha = 0.64f + 0.36f * visibility
+            scale to alpha
+        }
+    }
+    this.graphicsLayer {
+        scaleX = transformState.first
+        scaleY = transformState.first
+        alpha = transformState.second
+    }
+}
+
+/**
+ * iOS 27 Dark Frosted Liquid Glass container on AMOLED Black:
+ * - Spring press-scale micro-interaction + specular brightness flare when clickable
  * - Smoked glass backing so scrolling cards never muddy UI text
- * - Specular top-left highlight sheen + animated neon rim border
+ * - Specular top-left highlight sheen + refractive diagonal rim border
  */
 @Composable
 fun LiquidGlassSurface(
@@ -98,7 +190,7 @@ fun LiquidGlassSurface(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && onClick != null) 0.965f else 1f,
+        targetValue = if (isPressed && onClick != null) 0.955f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -106,9 +198,19 @@ fun LiquidGlassSurface(
         label = "glassPressScale"
     )
 
+    val pressSheenBoost by animateFloatAsState(
+        targetValue = if (isPressed && onClick != null) 0.15f else 0f,
+        animationSpec = tween(140),
+        label = "glassPressSheen"
+    )
+
     val borderAlpha by animateColorAsState(
-        targetValue = if (isHighlighted) neon.primary.copy(alpha = 0.88f) else GlassRimBright,
-        animationSpec = tween(320),
+        targetValue = if (isHighlighted || (isPressed && onClick != null)) {
+            neon.primary.copy(alpha = 0.92f)
+        } else {
+            GlassRimBright
+        },
+        animationSpec = tween(260),
         label = "glassBorderAnim"
     )
 
@@ -118,32 +220,35 @@ fun LiquidGlassSurface(
         )
         isHighlighted -> Brush.linearGradient(
             colors = listOf(
-                neon.primary.copy(alpha = 0.22f),
+                neon.primary.copy(alpha = 0.24f),
                 GlassBaseHigh,
-                neon.secondary.copy(alpha = 0.16f)
+                neon.secondary.copy(alpha = 0.18f)
             ),
             start = Offset.Zero,
             end = Offset(600f, 600f)
         )
-        else -> Brush.verticalGradient(
-            colors = listOf(GlassBaseMedium, GlassBaseLow)
+        else -> Brush.linearGradient(
+            colors = listOf(GlassBaseMedium, GlassBaseLow, Color(0xD6080B13)),
+            start = Offset.Zero,
+            end = Offset(500f, 500f)
         )
     }
 
     val borderBrush = if (isHighlighted || isFrostedDock) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.45f),
+                Color.White.copy(alpha = 0.56f),
                 borderAlpha,
-                neon.secondary.copy(alpha = 0.45f)
+                neon.secondary.copy(alpha = 0.50f)
             )
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
+                Color.White.copy(alpha = 0.36f),
                 GlassRimBright,
                 GlassRimSoft,
-                neon.primary.copy(alpha = 0.22f)
+                neon.primary.copy(alpha = 0.26f)
             )
         )
     }
@@ -156,17 +261,20 @@ fun LiquidGlassSurface(
         .clip(shape)
         .background(brush = fillBrush, shape = shape)
         .background(
-            brush = Brush.verticalGradient(
+            brush = Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (isFrostedDock) 0.09f else 0.06f),
-                    Color.Transparent
-                )
+                    Color.White.copy(alpha = (if (isFrostedDock) 0.11f else 0.085f) + pressSheenBoost),
+                    Color.Transparent,
+                    neon.primary.copy(alpha = if (isHighlighted) 0.07f else 0.03f)
+                ),
+                start = Offset.Zero,
+                end = Offset(520f, 520f)
             ),
             shape = shape
         )
         .border(
             border = BorderStroke(
-                width = if (isHighlighted || isFrostedDock) 1.3.dp else 1.dp,
+                width = if (isHighlighted || isFrostedDock) 1.35.dp else 1.05.dp,
                 brush = borderBrush
             ),
             shape = shape
