@@ -27,13 +27,15 @@ class PcmVisualizerAudioProcessor : BaseAudioProcessor() {
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
-        if (remaining == 0) return
+        if (remaining <= 0) return
 
         val now = System.currentTimeMillis()
-        if (now - lastEmitMs >= 42L) {
+        if (now - lastEmitMs >= 45L) {
             lastEmitMs = now
-            val readOnly = inputBuffer.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
-            analyzePcm(readOnly, inputAudioFormat.channelCount.coerceAtLeast(1))
+            runCatching {
+                val slice = inputBuffer.slice().order(ByteOrder.LITTLE_ENDIAN)
+                analyzePcm(slice, inputAudioFormat.channelCount.coerceAtLeast(1))
+            }
         }
 
         val out = replaceOutputBuffer(remaining)
@@ -42,7 +44,8 @@ class PcmVisualizerAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun analyzePcm(buffer: ByteBuffer, channels: Int) {
-        val totalShorts = buffer.remaining() / 2
+        val limitBytes = buffer.limit()
+        val totalShorts = limitBytes / 2
         if (totalShorts < BAR_COUNT * channels) return
 
         val bucketEnergy = FloatArray(BAR_COUNT)
@@ -53,21 +56,18 @@ class PcmVisualizerAudioProcessor : BaseAudioProcessor() {
         val step = (totalShorts / (BAR_COUNT * 8 * channels)).coerceAtLeast(1) * channels
 
         var i = 0
-        while (i + 1 < totalShorts) {
+        while (i < totalShorts) {
             val idxBytes = i * 2
-            if (idxBytes + 1 >= buffer.limit()) break
+            if (idxBytes + 1 >= limitBytes) break
             val raw = buffer.getShort(idxBytes).toFloat() / 32768f
             val diff = abs(raw - prevSample)
             prevSample = raw
 
-            // Distribute energy across low-to-high pseudo-bands using sample + high-frequency delta
             val barIdx = frameIdx % BAR_COUNT
-            val bandWeight = if (barIdx < 8) {
-                abs(raw) * 1.35f
-            } else if (barIdx < 16) {
-                (abs(raw) * 0.7f + diff * 0.8f)
-            } else {
-                diff * 1.45f
+            val bandWeight = when {
+                barIdx < 8 -> abs(raw) * 1.35f
+                barIdx < 16 -> abs(raw) * 0.7f + diff * 0.8f
+                else -> diff * 1.45f
             }
 
             bucketEnergy[barIdx] += bandWeight
@@ -80,7 +80,6 @@ class PcmVisualizerAudioProcessor : BaseAudioProcessor() {
             val count = bucketCounts[idx].coerceAtLeast(1)
             val avg = bucketEnergy[idx] / count
             val normalized = (ln(1.0 + avg * 14.0) / ln(15.0)).toFloat().coerceIn(0.06f, 1.0f)
-            // Fast attack, smooth decay
             val current = smoothed[idx]
             val next = if (normalized > current) {
                 current * 0.35f + normalized * 0.65f

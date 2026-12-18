@@ -13,10 +13,14 @@ class AudioEffectsManager {
     private var currentSessionId: Int = 0
     private var minEqLevelMb: Short = -1500
     private var maxEqLevelMb: Short = 1500
+    private var lastAppliedPrefs: UserAudioPreferences? = null
 
+    @Synchronized
     fun attachToSession(sessionId: Int, prefs: UserAudioPreferences) {
-        if (sessionId == 0) return
-        if (sessionId != currentSessionId) {
+        if (sessionId <= 0) return
+
+        val sessionChanged = sessionId != currentSessionId
+        if (sessionChanged) {
             release()
             currentSessionId = sessionId
             runCatching {
@@ -35,26 +39,38 @@ class AudioEffectsManager {
                 loudnessEnhancer = LoudnessEnhancer(sessionId)
             }
         }
-        applyPreferences(prefs)
+
+        if (sessionChanged || lastAppliedPrefs != prefs) {
+            applyPreferences(prefs)
+            lastAppliedPrefs = prefs
+        }
     }
 
+    @Synchronized
     fun applyPreferences(prefs: UserAudioPreferences) {
         runCatching {
             equalizer?.let { eq ->
-                eq.enabled = prefs.eqEnabled
-                val bands = eq.numberOfBands.toInt().coerceAtMost(5)
-                for (band in 0 until bands) {
-                    val db = prefs.eqBandsDb.getOrElse(band) { 0 }
-                    val mb = (db * 100).coerceIn(minEqLevelMb.toInt(), maxEqLevelMb.toInt()).toShort()
-                    eq.setBandLevel(band.toShort(), mb)
+                if (eq.enabled != prefs.eqEnabled) {
+                    eq.enabled = prefs.eqEnabled
+                }
+                if (prefs.eqEnabled) {
+                    val bands = eq.numberOfBands.toInt().coerceAtMost(5)
+                    for (band in 0 until bands) {
+                        val db = prefs.eqBandsDb.getOrElse(band) { 0 }
+                        val mb = (db * 100).coerceIn(minEqLevelMb.toInt(), maxEqLevelMb.toInt()).toShort()
+                        eq.setBandLevel(band.toShort(), mb)
+                    }
                 }
             }
         }
 
         runCatching {
             bassBoost?.let { bb ->
-                bb.enabled = prefs.eqEnabled && prefs.bassBoostStrength > 0
-                if (bb.strengthSupported) {
+                val shouldEnable = prefs.eqEnabled && prefs.bassBoostStrength > 0
+                if (bb.enabled != shouldEnable) {
+                    bb.enabled = shouldEnable
+                }
+                if (shouldEnable && bb.strengthSupported) {
                     bb.setStrength(prefs.bassBoostStrength.coerceIn(0, 1000).toShort())
                 }
             }
@@ -62,12 +78,18 @@ class AudioEffectsManager {
 
         runCatching {
             loudnessEnhancer?.let { le ->
-                le.enabled = prefs.eqEnabled && prefs.loudnessGainMb > 0
-                le.setTargetGain(prefs.loudnessGainMb.coerceIn(0, 1200))
+                val shouldEnable = prefs.eqEnabled && prefs.loudnessGainMb > 0
+                if (le.enabled != shouldEnable) {
+                    le.enabled = shouldEnable
+                }
+                if (shouldEnable) {
+                    le.setTargetGain(prefs.loudnessGainMb.coerceIn(0, 1200))
+                }
             }
         }
     }
 
+    @Synchronized
     fun release() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
@@ -76,5 +98,6 @@ class AudioEffectsManager {
         bassBoost = null
         loudnessEnhancer = null
         currentSessionId = 0
+        lastAppliedPrefs = null
     }
 }

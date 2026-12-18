@@ -25,10 +25,10 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -100,7 +100,7 @@ fun FullPlayerPane(
     val isPlaying = uiState.playback.status == PlaybackStatus.PLAYING
     val isBuffering = uiState.playback.status == PlaybackStatus.BUFFERING
     val isCarMode = uiState.preferences.carModeDefault
-    val energy = spectrumBars.take(8).average().toFloat().coerceIn(0.08f, 1.0f)
+    val energy = spectrumBars.take(8).ifEmpty { listOf(0.1f) }.average().toFloat().coerceIn(0.08f, 1.0f)
 
     var showSleepPicker by remember { mutableStateOf(false) }
 
@@ -351,7 +351,7 @@ fun FullPlayerPane(
                         modifier = Modifier.testTag("full_player_record_button")
                     ) {
                         Icon(
-                            imageVector = if (uiState.playback.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                            imageVector = if (uiState.playback.isRecording) Icons.Default.Stop else Icons.Default.RadioButtonChecked,
                             contentDescription = "පටිගත කරන්න",
                             tint = if (uiState.playback.isRecording) LiveRed else TextPrimary,
                             modifier = Modifier.size(22.dp)

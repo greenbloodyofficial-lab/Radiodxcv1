@@ -102,8 +102,8 @@ private data class NavTab(
 
 private val appTabs = listOf(
     NavTab(RouteStations, "නාලිකා", Icons.Default.Radio, "nav_stations"),
-    NavTab(RouteAudioFx, "ශබ්ද FX", Icons.Default.Equalizer, "nav_audio_fx"),
-    NavTab(RouteAlarmsLibrary, "එලාම්/ගබඩා", Icons.Default.Alarm, "nav_alarms_library"),
+    NavTab(RouteAudioFx, "ශබ්ද", Icons.Default.Equalizer, "nav_audio_fx"),
+    NavTab(RouteAlarmsLibrary, "එලාම්", Icons.Default.Alarm, "nav_alarms_library"),
     NavTab(RouteSettings, "සැකසුම්", Icons.Default.Settings, "nav_settings")
 )
 
@@ -274,32 +274,46 @@ fun HelaWaveRoot(
                             }
                         )
 
-                        // Floating Bottom Stack (Mini-player + iOS 26 Capsule Tab Bar)
-                        Column(
+                        // Floating Bottom Stack with smooth AMOLED fade scrim so scrolling cards never bleed through
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color(0xDD000000),
+                                            AmoledBlack
+                                        )
+                                    )
+                                )
                         ) {
-                            val activeStation = uiState.playback.activeStation
-                            if (activeStation != null || uiState.playback.isPlayingClip) {
-                                MiniPlayerCapsule(
-                                    uiState = uiState,
-                                    onTap = { showFullPlayer = true },
-                                    onPlayPause = viewModel::togglePlayPause,
-                                    onNext = viewModel::playNextStation
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val activeStation = uiState.playback.activeStation
+                                if (activeStation != null || uiState.playback.isPlayingClip) {
+                                    MiniPlayerCapsule(
+                                        uiState = uiState,
+                                        onTap = { showFullPlayer = true },
+                                        onPlayPause = viewModel::togglePlayPause,
+                                        onNext = viewModel::playNextStation
+                                    )
+                                }
+
+                                LiquidGlassCapsuleNavBar(
+                                    tabs = appTabs,
+                                    isSelected = { tab ->
+                                        currentDestination?.hasRoute(tab.route::class) == true
+                                    },
+                                    onSelectTab = navigateToTab
                                 )
                             }
-
-                            LiquidGlassCapsuleNavBar(
-                                tabs = appTabs,
-                                isSelected = { tab ->
-                                    currentDestination?.hasRoute(tab.route::class) == true
-                                },
-                                onSelectTab = navigateToTab
-                            )
                         }
                     }
                 }
@@ -438,6 +452,7 @@ private fun MiniPlayerCapsule(
 
     LiquidGlassSurface(
         isHighlighted = isPlaying,
+        isFrostedDock = true,
         shape = CircleShape,
         onClick = onTap,
         modifier = Modifier
@@ -525,6 +540,7 @@ private fun LiquidGlassCapsuleNavBar(
     val neon = LocalNeonPalette.current
 
     LiquidGlassSurface(
+        isFrostedDock = true,
         shape = CircleShape,
         modifier = Modifier.fillMaxWidth()
     ) {

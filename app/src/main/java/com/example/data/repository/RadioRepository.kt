@@ -38,6 +38,7 @@ class RadioRepository(
             val remote = api.getSriLankaStations()
             val filtered = remote.filter { isStrictlySinhalaOrBuddhist(it) }
             val existing = dao.getAllStationsOnce()
+            val addedNames = mutableSetOf<String>()
 
             var updatedCount = 0
             val newStations = mutableListOf<StationEntity>()
@@ -47,18 +48,25 @@ class RadioRepository(
                 if (!cleanUrl.startsWith("http")) continue
                 if (dto.lastCheckOk != 1) continue
 
+                val safeFavicon = dto.favicon
+                    ?.trim()
+                    ?.takeIf { url ->
+                        url.startsWith("https://") &&
+                            !url.endsWith(".svg", ignoreCase = true) &&
+                            !url.endsWith(".ico", ignoreCase = true)
+                    }
+
                 val matchedExisting = existing.firstOrNull { local ->
                     namesMatch(local.nameSinhala, dto.name)
                 }
 
                 if (matchedExisting != null) {
-                    // Preserve Sinhala display name & favorite state while adding fresh fallback URL
                     if (!matchedExisting.isCustom && matchedExisting.streamUrl != cleanUrl) {
                         dao.upsertStation(
                             matchedExisting.copy(
                                 fallbackUrl = matchedExisting.streamUrl,
                                 streamUrl = cleanUrl,
-                                artworkUrl = dto.favicon?.takeIf { it.startsWith("http") } ?: matchedExisting.artworkUrl,
+                                artworkUrl = safeFavicon ?: matchedExisting.artworkUrl,
                                 bitrateKbps = dto.bitrate.takeIf { it > 0 } ?: matchedExisting.bitrateKbps,
                                 codec = dto.codec.ifBlank { matchedExisting.codec }
                             )
@@ -66,6 +74,10 @@ class RadioRepository(
                         updatedCount++
                     }
                 } else {
+                    val normalizedKey = dto.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                    if (normalizedKey.isBlank() || !addedNames.add(normalizedKey)) continue
+                    if (existing.any { it.nameSinhala.lowercase().contains(dto.name.lowercase().take(6)) }) continue
+
                     val category = inferCategory(dto)
                     newStations += StationEntity(
                         id = "rb_${dto.stationUuid.ifBlank { UUID.randomUUID().toString() }}",
@@ -78,7 +90,7 @@ class RadioRepository(
                         frequency = if (dto.bitrate > 0) "${dto.bitrate} kbps" else "ඔන්ලයින්",
                         categoryName = category.name,
                         streamUrl = cleanUrl,
-                        artworkUrl = dto.favicon?.takeIf { it.startsWith("http") },
+                        artworkUrl = safeFavicon,
                         bitrateKbps = dto.bitrate.takeIf { it > 0 } ?: 128,
                         codec = dto.codec.ifBlank { "MP3" },
                         isFavorite = false,

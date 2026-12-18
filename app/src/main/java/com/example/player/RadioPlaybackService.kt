@@ -1,11 +1,15 @@
 package com.example.player
 
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
-import android.os.Bundle
+import android.os.Build
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -13,21 +17,28 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.HelaWaveApp
 import com.example.MainActivity
+import com.example.R
 import com.example.data.local.UserAudioPreferences
 import com.example.data.model.PlaybackStatus
 import com.example.data.model.StationEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -42,6 +53,8 @@ class RadioPlaybackService : MediaSessionService() {
 
     private var currentStation: StationEntity? = null
     private var triedFallback = false
+    private var retryCount = 0
+    private var reconnectJob: Job? = null
     private var latestPrefs = UserAudioPreferences()
 
     override fun onCreate() {
@@ -63,12 +76,34 @@ class RadioPlaybackService : MediaSessionService() {
             }
         }
 
+        // Allow cross-protocol HTTP <-> HTTPS redirects common on Sri Lankan Shoutcast/Icecast servers
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("HelaWaveFM/1.0 (Android)")
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(15_000)
+            .setAllowCrossProtocolRedirects(true)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000, // minBufferMs
+                45_000, // maxBufferMs
+                2_500,  // bufferForPlaybackMs
+                5_000   // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(httpDataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
         player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -97,12 +132,20 @@ class RadioPlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    retryCount = 0
+                }
+                // Live radio streams can occasionally emit STATE_ENDED on socket drop; auto-reconnect
+                if (playbackState == Player.STATE_ENDED && currentStation != null && !PlaybackStateBus.snapshot.value.isPlayingClip) {
+                    attemptAutoReconnect()
+                }
                 syncPlaybackSnapshot()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 syncPlaybackSnapshot()
                 if (isPlaying) {
+                    retryCount = 0
                     app.audioEffectsManager.attachToSession(player.audioSessionId, latestPrefs)
                 } else {
                     PlaybackStateBus.resetSpectrum()
@@ -131,17 +174,20 @@ class RadioPlaybackService : MediaSessionService() {
                 val fallback = station?.fallbackUrl
                 if (station != null && !triedFallback && !fallback.isNullOrBlank() && fallback != station.streamUrl) {
                     triedFallback = true
+                    retryCount = 0
                     prepareAndPlayUrl(
                         url = fallback,
                         title = station.nameSinhala,
-                        subtitle = station.subtitleSinhala
+                        subtitle = "${station.frequency} • ${station.category.sinhalaLabel}"
                     )
+                } else if (station != null && retryCount < MAX_RECONNECT_ATTEMPTS) {
+                    attemptAutoReconnect()
                 } else {
                     PlaybackStateBus.resetSpectrum()
                     PlaybackStateBus.updateSnapshot {
                         it.copy(
                             status = PlaybackStatus.ERROR,
-                            errorMessage = "නාලිකාවට සම්බන්ධ වීමට නොහැකි විය. අන්තර්ජාල සම්බන්ධතාව පරීක්ෂා කරන්න."
+                            errorMessage = "නාලිකාවට සම්බන්ධ වීමට නොහැකි විය. වෙනත් නාලිකාවක් උත්සාහ කරන්න."
                         )
                     }
                 }
@@ -158,7 +204,33 @@ class RadioPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun attemptAutoReconnect() {
+        val station = currentStation ?: return
+        retryCount++
+        reconnectJob?.cancel()
+        PlaybackStateBus.updateSnapshot {
+            it.copy(
+                status = PlaybackStatus.BUFFERING,
+                errorMessage = null
+            )
+        }
+        reconnectJob = serviceScope.launch {
+            delay(1500L)
+            val url = if (triedFallback && !station.fallbackUrl.isNullOrBlank()) {
+                station.fallbackUrl
+            } else {
+                station.streamUrl
+            }
+            prepareAndPlayUrl(
+                url = url,
+                title = station.nameSinhala,
+                subtitle = "${station.frequency} • ${station.category.sinhalaLabel}"
+            )
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureForegroundStarted()
         val result = super.onStartCommand(intent, flags, startId)
         val action = intent?.action ?: return result
         val app = application as HelaWaveApp
@@ -183,6 +255,9 @@ class RadioPlaybackService : MediaSessionService() {
                 if (player.isPlaying) {
                     player.pause()
                 } else if (player.mediaItemCount > 0) {
+                    if (player.playerError != null) {
+                        player.prepare()
+                    }
                     player.play()
                 } else {
                     serviceScope.launch {
@@ -199,9 +274,41 @@ class RadioPlaybackService : MediaSessionService() {
         return result
     }
 
+    private fun ensureForegroundStarted() {
+        runCatching {
+            val openPi = PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val title = currentStation?.nameSinhala ?: "හෙළවේව් FM"
+            val notification: Notification = NotificationCompat.Builder(this, HelaWaveApp.CHANNEL_PLAYBACK)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText("සජීවී ගුවන්විදුලි විකාශනය")
+                .setOngoing(true)
+                .setSilent(true)
+                .setContentIntent(openPi)
+                .build()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    FOREGROUND_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(FOREGROUND_NOTIFICATION_ID, notification)
+            }
+        }
+    }
+
     private fun playStation(station: StationEntity, app: HelaWaveApp) {
+        reconnectJob?.cancel()
         currentStation = station
         triedFallback = false
+        retryCount = 0
         player.volume = 1.0f
 
         PlaybackStateBus.updateSnapshot {
@@ -228,8 +335,10 @@ class RadioPlaybackService : MediaSessionService() {
     }
 
     private fun playRecordedClip(filePath: String, title: String) {
+        reconnectJob?.cancel()
         currentStation = null
         triedFallback = true
+        retryCount = 0
         player.volume = 1.0f
 
         val file = File(filePath)
@@ -286,7 +395,7 @@ class RadioPlaybackService : MediaSessionService() {
 
     private fun syncPlaybackSnapshot() {
         val status = when {
-            player.playerError != null -> PlaybackStatus.ERROR
+            player.playerError != null && retryCount >= MAX_RECONNECT_ATTEMPTS -> PlaybackStatus.ERROR
             player.playbackState == Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
             player.isPlaying -> PlaybackStatus.PLAYING
             player.mediaItemCount > 0 -> PlaybackStatus.PAUSED
@@ -306,6 +415,7 @@ class RadioPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        reconnectJob?.cancel()
         PlaybackStateBus.onVolumeFadeRequested = null
         PlaybackStateBus.onPauseRequested = null
         (application as? HelaWaveApp)?.audioEffectsManager?.release()
@@ -319,6 +429,9 @@ class RadioPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val FOREGROUND_NOTIFICATION_ID = 1001
+        private const val MAX_RECONNECT_ATTEMPTS = 3
+
         const val ACTION_PLAY_STATION = "com.example.action.PLAY_STATION"
         const val ACTION_PLAY_CLIP = "com.example.action.PLAY_CLIP"
         const val ACTION_TOGGLE_PLAY_PAUSE = "com.example.action.TOGGLE_PLAY_PAUSE"
@@ -333,7 +446,7 @@ class RadioPlaybackService : MediaSessionService() {
                 action = ACTION_PLAY_STATION
                 putExtra(EXTRA_STATION_ID, stationId)
             }
-            androidx.core.content.ContextCompat.startForegroundService(context, intent)
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun playClip(context: Context, filePath: String, title: String) {
@@ -342,14 +455,14 @@ class RadioPlaybackService : MediaSessionService() {
                 putExtra(EXTRA_CLIP_PATH, filePath)
                 putExtra(EXTRA_CLIP_TITLE, title)
             }
-            androidx.core.content.ContextCompat.startForegroundService(context, intent)
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun togglePlayPause(context: Context) {
             val intent = Intent(context, RadioPlaybackService::class.java).apply {
                 action = ACTION_TOGGLE_PLAY_PAUSE
             }
-            androidx.core.content.ContextCompat.startForegroundService(context, intent)
+            ContextCompat.startForegroundService(context, intent)
         }
     }
 }

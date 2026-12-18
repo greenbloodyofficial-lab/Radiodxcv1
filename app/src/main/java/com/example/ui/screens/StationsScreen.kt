@@ -33,11 +33,11 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
@@ -231,15 +231,15 @@ fun StationsScreen(
                                         imageVector = if (uiState.playback.isRecording) {
                                             Icons.Default.Stop
                                         } else {
-                                            Icons.Default.FiberManualRecord
+                                            Icons.Default.RadioButtonChecked
                                         },
                                         contentDescription = if (uiState.playback.isRecording) {
                                             "පටිගත කිරීම නතර කරන්න"
                                         } else {
                                             "සජීවීව පටිගත කරන්න"
                                         },
-                                        tint = if (uiState.playback.isRecording) LiveRed else TextSecondary,
-                                        modifier = Modifier.size(22.dp)
+                                        tint = if (uiState.playback.isRecording) LiveRed else Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
 
@@ -566,21 +566,21 @@ private fun StationGridCard(
             Text(
                 text = station.nameSinhala,
                 color = TextPrimary,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
+                lineHeight = 19.sp,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
 
             Text(
                 text = station.subtitleSinhala,
                 color = TextSecondary,
                 fontSize = 11.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = 15.sp
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -617,7 +617,8 @@ private fun StationGridCard(
                         color = TextMuted,
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 10.sp,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
