@@ -22,6 +22,7 @@ import com.example.data.model.DhammaProgramSlot
 import com.example.data.model.EqualizerPreset
 import com.example.data.model.LocalAudioTrackEntity
 import com.example.data.model.NeonThemePreset
+import com.example.data.model.PlaybackStatus
 import com.example.data.model.RadioAlarmEntity
 import com.example.data.model.RecordedClipEntity
 import com.example.data.model.ScheduledRecordingEntity
@@ -177,6 +178,14 @@ class RadioPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private fun ensureMediaControllerConnected() {
+        if (mediaController?.isConnected == true) return
+        val existing = controllerFuture
+        if (existing != null && !existing.isDone) return
+        existing?.let { MediaController.releaseFuture(it) }
+        connectMediaController()
+    }
+
     private fun connectMediaController() {
         val token = SessionToken(app, ComponentName(app, RadioPlaybackService::class.java))
         val future = MediaController.Builder(app, token).buildAsync()
@@ -211,6 +220,7 @@ class RadioPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun playStation(station: StationEntity) {
         app.clipPlayerManager.stopClip()
+        ensureMediaControllerConnected()
         val ctrl = mediaController
         if (ctrl != null && ctrl.isConnected) {
             val args = Bundle().apply {
@@ -238,19 +248,32 @@ class RadioPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun togglePlayPause() {
         app.clipPlayerManager.stopClip()
+        ensureMediaControllerConnected()
         val ctrl = mediaController
         val current = uiState.value.playback
-        if (ctrl != null && ctrl.isConnected) {
-            when {
-                ctrl.isPlaying -> ctrl.pause()
-                ctrl.mediaItemCount > 0 -> {
-                    if (ctrl.playerError != null) ctrl.prepare()
-                    ctrl.play()
-                }
-                current.activeStation != null -> playStation(current.activeStation)
+        val isActive = current.status == PlaybackStatus.PLAYING ||
+            current.status == PlaybackStatus.BUFFERING ||
+            (ctrl?.isConnected == true && (ctrl.isPlaying || ctrl.playWhenReady))
+
+        if (isActive) {
+            if (ctrl != null && ctrl.isConnected) {
+                ctrl.sendCustomCommand(
+                    SessionCommand(RadioPlaybackService.CMD_PAUSE, Bundle.EMPTY),
+                    Bundle.EMPTY
+                )
+                ctrl.pause()
+            } else {
+                PlaybackStateBus.onPauseRequested?.invoke()
             }
-        } else if (current.activeStation != null) {
-            playStation(current.activeStation)
+        } else {
+            if (ctrl != null && ctrl.isConnected) {
+                ctrl.sendCustomCommand(
+                    SessionCommand(RadioPlaybackService.CMD_RESUME, Bundle.EMPTY),
+                    Bundle.EMPTY
+                )
+            } else if (current.activeStation != null) {
+                playStation(current.activeStation)
+            }
         }
     }
 

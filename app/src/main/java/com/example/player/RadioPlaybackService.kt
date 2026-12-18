@@ -69,6 +69,8 @@ class RadioPlaybackService : MediaSessionService() {
     private var currentStation: StationEntity? = null
     private var triedFallback = false
     private var retryCount = 0
+    @Volatile
+    private var isUserPaused = false
     private var reconnectJob: Job? = null
     private var dataMonitorJob: Job? = null
     private var latestPrefs = UserAudioPreferences()
@@ -161,6 +163,11 @@ class RadioPlaybackService : MediaSessionService() {
             override fun seekToNextMediaItem() = skipStation(delta = 1)
             override fun seekToPrevious() = skipStation(delta = -1)
             override fun seekToPreviousMediaItem() = skipStation(delta = -1)
+            override fun pause() = pausePlayback()
+            override fun play() = resumePlayback(app)
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) resumePlayback(app) else pausePlayback()
+            }
         }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -180,6 +187,8 @@ class RadioPlaybackService : MediaSessionService() {
             ): MediaSession.ConnectionResult {
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                     .add(SessionCommand(CMD_PLAY_STATION, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_PAUSE, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_RESUME, Bundle.EMPTY))
                     .add(SessionCommand(CMD_RECONNECT, Bundle.EMPTY))
                     .build()
                 val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
@@ -211,9 +220,9 @@ class RadioPlaybackService : MediaSessionService() {
                             }
                         }
                     }
-                    CMD_RECONNECT -> {
-                        attemptAutoReconnect(force = true)
-                    }
+                    CMD_PAUSE -> pausePlayback()
+                    CMD_RESUME -> resumePlayback(app)
+                    CMD_RECONNECT -> attemptAutoReconnect(force = true)
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
@@ -228,7 +237,7 @@ class RadioPlaybackService : MediaSessionService() {
             player.volume = volume.coerceIn(0f, 1f)
         }
         PlaybackStateBus.onPauseRequested = {
-            player.pause()
+            pausePlayback()
         }
 
         registerNetworkGuard()
@@ -239,7 +248,12 @@ class RadioPlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_READY) {
                     retryCount = 0
                 }
-                if (playbackState == Player.STATE_ENDED && currentStation != null && latestPrefs.autoReconnect) {
+                if (playbackState == Player.STATE_ENDED &&
+                    !isUserPaused &&
+                    player.playWhenReady &&
+                    currentStation != null &&
+                    latestPrefs.autoReconnect
+                ) {
                     attemptAutoReconnect(force = false)
                 }
                 syncPlaybackSnapshot()
@@ -274,6 +288,10 @@ class RadioPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (isUserPaused || !player.playWhenReady) {
+                    syncPlaybackSnapshot()
+                    return
+                }
                 val station = currentStation
                 if (!NetworkUsageHelper.isNetworkAvailable(this@RadioPlaybackService)) {
                     PlaybackStateBus.resetSpectrum()
@@ -359,6 +377,9 @@ class RadioPlaybackService : MediaSessionService() {
     }
 
     private fun pauseForWifiGuard() {
+        isUserPaused = true
+        reconnectJob?.cancel()
+        player.playWhenReady = false
         player.pause()
         PlaybackStateBus.resetSpectrum()
         PlaybackStateBus.updateSnapshot {
@@ -413,6 +434,8 @@ class RadioPlaybackService : MediaSessionService() {
 
     private fun attemptAutoReconnect(force: Boolean) {
         val station = currentStation ?: return
+        if (!force && isUserPaused) return
+        isUserPaused = false
         if (!NetworkUsageHelper.isNetworkAvailable(this)) {
             PlaybackStateBus.resetSpectrum()
             PlaybackStateBus.updateSnapshot {
@@ -434,6 +457,7 @@ class RadioPlaybackService : MediaSessionService() {
         }
         reconnectJob = serviceScope.launch {
             if (!force) delay(1200L)
+            if (isUserPaused) return@launch
             val url = if (triedFallback && !station.fallbackUrl.isNullOrBlank()) {
                 station.fallbackUrl
             } else {
@@ -492,27 +516,12 @@ class RadioPlaybackService : MediaSessionService() {
             }
             ACTION_TOGGLE_PLAY_PAUSE -> {
                 PlaybackStateBus.onStopClipRequested?.invoke()
-                if (player.isPlaying) {
-                    player.pause()
-                } else if (player.mediaItemCount > 0) {
-                    if (latestPrefs.wifiOnlyStreaming && !NetworkUsageHelper.isWifiConnected(this)) {
-                        pauseForWifiGuard()
-                    } else {
-                        if (player.playerError != null) player.prepare()
-                        player.play()
-                    }
+                val shouldPause = player.isPlaying ||
+                    (!isUserPaused && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+                if (shouldPause) {
+                    pausePlayback()
                 } else {
-                    serviceScope.launch {
-                        app.radioRepository.ensureSeeded()
-                        val lastId = app.preferencesRepository.preferencesFlow.first().lastStationId
-                        val station = app.radioRepository.getStationById(lastId)
-                            ?: app.radioRepository.getStationById("rangiri_sl")
-                        if (station != null) {
-                            playStation(station, app)
-                        } else if (startedAsFg && !player.isPlaying) {
-                            ServiceCompat.stopForeground(this@RadioPlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                        }
-                    }
+                    resumePlayback(app)
                 }
             }
             ACTION_NEXT_STATION -> skipStation(delta = 1)
@@ -533,7 +542,7 @@ class RadioPlaybackService : MediaSessionService() {
                 }
             }
             ACTION_PAUSE -> {
-                player.pause()
+                pausePlayback()
                 if (startedAsFg) {
                     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
                 }
@@ -542,9 +551,72 @@ class RadioPlaybackService : MediaSessionService() {
         return result
     }
 
+    private fun pausePlayback() {
+        isUserPaused = true
+        reconnectJob?.cancel()
+        player.playWhenReady = false
+        player.pause()
+        PlaybackStateBus.resetSpectrum()
+        PlaybackStateBus.updateSnapshot {
+            it.copy(
+                status = if (currentStation != null || player.mediaItemCount > 0) {
+                    PlaybackStatus.PAUSED
+                } else {
+                    PlaybackStatus.IDLE
+                },
+                errorMessage = null
+            )
+        }
+    }
+
+    private fun resumePlayback(app: HelaWaveApp) {
+        PlaybackStateBus.onStopClipRequested?.invoke()
+        if (latestPrefs.wifiOnlyStreaming && !NetworkUsageHelper.isWifiConnected(this)) {
+            pauseForWifiGuard()
+            return
+        }
+        if (!NetworkUsageHelper.isNetworkAvailable(this)) {
+            PlaybackStateBus.resetSpectrum()
+            PlaybackStateBus.updateSnapshot {
+                it.copy(
+                    status = PlaybackStatus.ERROR,
+                    errorMessage = "No internet connection. Check Wi-Fi or Mobile Data and tap Retry."
+                )
+            }
+            return
+        }
+        isUserPaused = false
+        val station = currentStation
+        if (station != null && (player.mediaItemCount == 0 ||
+                player.playbackState == Player.STATE_IDLE ||
+                player.playbackState == Player.STATE_ENDED ||
+                player.playerError != null)
+        ) {
+            triedFallback = false
+            retryCount = 0
+            PlaybackStateBus.updateSnapshot {
+                it.copy(status = PlaybackStatus.BUFFERING, errorMessage = null)
+            }
+            prepareAndPlayStationUrl(station, station.streamUrl)
+        } else if (player.mediaItemCount > 0) {
+            player.playWhenReady = true
+            player.play()
+            syncPlaybackSnapshot()
+        } else {
+            serviceScope.launch {
+                app.radioRepository.ensureSeeded()
+                val lastId = app.preferencesRepository.preferencesFlow.first().lastStationId
+                val target = app.radioRepository.getStationById(lastId)
+                    ?: app.radioRepository.getStationById("rangiri_sl")
+                if (target != null) playStation(target, app)
+            }
+        }
+    }
+
     private fun playStation(station: StationEntity, app: HelaWaveApp) {
         PlaybackStateBus.onStopClipRequested?.invoke()
         reconnectJob?.cancel()
+        isUserPaused = false
         currentStation = station
         triedFallback = false
         retryCount = 0
@@ -619,13 +691,17 @@ class RadioPlaybackService : MediaSessionService() {
             .setMediaMetadata(metadataBuilder.build())
             .build()
 
+        isUserPaused = false
         player.setMediaItem(item)
         player.prepare()
+        player.playWhenReady = true
         player.play()
     }
 
     private fun syncPlaybackSnapshot() {
         val status = when {
+            isUserPaused || (!player.playWhenReady && player.playbackState != Player.STATE_IDLE && player.playerError == null) ->
+                if (currentStation != null || player.mediaItemCount > 0) PlaybackStatus.PAUSED else PlaybackStatus.IDLE
             player.playerError != null && retryCount >= MAX_RECONNECT_ATTEMPTS -> PlaybackStatus.ERROR
             player.playbackState == Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
             player.isPlaying -> PlaybackStatus.PLAYING
@@ -666,6 +742,8 @@ class RadioPlaybackService : MediaSessionService() {
         private const val TEMP_FG_ID = 4109
 
         const val CMD_PLAY_STATION = "com.dxc.radio.CMD_PLAY_STATION"
+        const val CMD_PAUSE = "com.dxc.radio.CMD_PAUSE"
+        const val CMD_RESUME = "com.dxc.radio.CMD_RESUME"
         const val CMD_RECONNECT = "com.dxc.radio.CMD_RECONNECT"
 
         const val ACTION_PLAY_STATION = "com.dxc.radio.ACTION_PLAY_STATION"
