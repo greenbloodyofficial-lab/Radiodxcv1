@@ -1,6 +1,11 @@
 package com.example.player
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import com.example.data.model.RecordedClipEntity
 import com.example.data.model.StationEntity
 import com.example.data.repository.RadioRepository
@@ -15,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -26,30 +32,62 @@ class StreamRecorderManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val okHttp = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     private var recordJob: Job? = null
     private var timerJob: Job? = null
+    private var autoStopJob: Job? = null
+
     @Volatile
-    private var activeFile: File? = null
+    private var activeTargetUri: Uri? = null
+    @Volatile
+    private var activeLegacyFile: File? = null
     @Volatile
     private var activeStation: StationEntity? = null
     @Volatile
+    private var activeDisplayTitle: String = ""
+    @Volatile
+    private var bytesWritten: Long = 0L
+    @Volatile
     private var startedAtMs: Long = 0L
 
-    fun startRecording(station: StationEntity) {
-        if (PlaybackStateBus.snapshot.value.isRecording) return
+    fun startRecording(
+        station: StationEntity,
+        autoStopDurationMinutes: Int? = null,
+        customLabel: String? = null
+    ) {
+        if (PlaybackStateBus.snapshot.value.isRecording) {
+            if (autoStopDurationMinutes != null) {
+                stopRecording()
+            } else {
+                return
+            }
+        }
 
-        val dir = File(context.filesDir, "recordings").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val ext = if (station.codec.equals("AAC", ignoreCase = true)) "aac" else "mp3"
-        val file = File(dir, "helawave_${station.id}_$stamp.$ext")
+        val safeName = station.nameSinhala.replace(Regex("[^A-Za-z0-9]"), "_").take(18)
+        val isAac = station.codec.equals("AAC", ignoreCase = true)
+        val ext = if (isAac) "aac" else "mp3"
+        val mimeType = if (isAac) "audio/aac" else "audio/mpeg"
+        val fileName = "DXCRADIO_${safeName}_$stamp.$ext"
 
-        activeFile = file
         activeStation = station
+        val prefix = customLabel?.takeIf { it.isNotBlank() } ?: station.nameSinhala
+        activeDisplayTitle = "$prefix • ${SimpleDateFormat("MMM dd, hh:mm a", Locale.US).format(Date())}"
         startedAtMs = System.currentTimeMillis()
+        bytesWritten = 0L
+        activeTargetUri = null
+        activeLegacyFile = null
+
+        val outputTarget = createOutputStream(fileName, mimeType)
+        if (outputTarget == null) {
+            activeStation = null
+            return
+        }
 
         PlaybackStateBus.updateSnapshot {
             it.copy(
@@ -67,54 +105,106 @@ class StreamRecorderManager(
             }
         }
 
+        autoStopJob?.cancel()
+        if (autoStopDurationMinutes != null && autoStopDurationMinutes > 0) {
+            autoStopJob = scope.launch {
+                delay(autoStopDurationMinutes * 60_000L)
+                stopRecording()
+            }
+        }
+
         recordJob = scope.launch {
             val urls = listOfNotNull(station.streamUrl, station.fallbackUrl).distinct()
-            var recorded = false
-            for (url in urls) {
-                if (!isActive) break
-                try {
-                    val request = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "HelaWaveFM/1.0")
-                        .build()
+            var succeeded = false
+            try {
+                outputTarget.use { out ->
+                    for (url in urls) {
+                        if (!isActive) break
+                        try {
+                            val request = Request.Builder()
+                                .url(url)
+                                .header("User-Agent", "DXCRADIO/1.0 (Android)")
+                                .build()
 
-                    okHttp.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) return@use
-                        val body = response.body ?: return@use
-                        body.byteStream().use { input ->
-                            FileOutputStream(file).use { output ->
-                                val buffer = ByteArray(8192)
-                                while (isActive) {
-                                    val read = input.read(buffer)
-                                    if (read == -1) break
-                                    output.write(buffer, 0, read)
-                                    recorded = true
+                            okHttp.newCall(request).execute().use { response ->
+                                if (!response.isSuccessful) return@use
+                                val body = response.body ?: return@use
+                                body.byteStream().use { input ->
+                                    val buffer = ByteArray(8192)
+                                    while (isActive) {
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        out.write(buffer, 0, read)
+                                        bytesWritten += read
+                                        succeeded = true
+                                    }
+                                    out.flush()
                                 }
-                                output.flush()
                             }
+                            if (succeeded) break
+                        } catch (_: Exception) {
+                            // Try fallback URL
                         }
                     }
-                    if (recorded) break
-                } catch (_: Exception) {
-                    // Try fallback URL or stop gracefully
+                }
+            } catch (_: Exception) {
+                // Handled in finally / stopRecording
+            } finally {
+                if (isActive && (!succeeded || bytesWritten == 0L) && PlaybackStateBus.snapshot.value.isRecording) {
+                    scope.launch {
+                        stopRecording()
+                    }
                 }
             }
         }
+    }
+
+    private fun createOutputStream(fileName: String, mimeType: String): OutputStream? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Radio")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                activeTargetUri = uri
+                return runCatching { resolver.openOutputStream(uri) }.getOrNull()
+            }
+        }
+
+        val radioDir = runCatching {
+            val pub = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            File(pub, "Radio").apply { mkdirs() }
+        }.getOrNull()?.takeIf { it.canWrite() }
+            ?: File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Radio").apply { mkdirs() }
+
+        val file = File(radioDir, fileName)
+        activeLegacyFile = file
+        return runCatching { FileOutputStream(file) }.getOrNull()
     }
 
     fun stopRecording() {
         if (!PlaybackStateBus.snapshot.value.isRecording) return
 
         val station = activeStation
-        val file = activeFile
+        val uri = activeTargetUri
+        val legacyFile = activeLegacyFile
+        val title = activeDisplayTitle
+        val recordedBytes = bytesWritten
         val durationMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1000L)
 
+        autoStopJob?.cancel()
         timerJob?.cancel()
         recordJob?.cancel()
+        autoStopJob = null
         timerJob = null
         recordJob = null
         activeStation = null
-        activeFile = null
+        activeTargetUri = null
+        activeLegacyFile = null
 
         PlaybackStateBus.updateSnapshot {
             it.copy(
@@ -124,22 +214,41 @@ class StreamRecorderManager(
             )
         }
 
-        if (station != null && file != null && file.exists() && file.length() > 1024L) {
-            val readableTime = SimpleDateFormat("MMM dd, hh:mm a", Locale.US).format(Date())
-            scope.launch {
+        scope.launch {
+            delay(150L)
+            val savedPath: String? = if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (recordedBytes > 1024L) {
+                    runCatching {
+                        val doneValues = ContentValues().apply {
+                            put(MediaStore.Downloads.IS_PENDING, 0)
+                        }
+                        context.contentResolver.update(uri, doneValues, null, null)
+                    }
+                    uri.toString()
+                } else {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                    null
+                }
+            } else if (legacyFile != null && legacyFile.exists() && legacyFile.length() > 1024L) {
+                Uri.fromFile(legacyFile).toString()
+            } else {
+                runCatching { legacyFile?.delete() }
+                null
+            }
+
+            if (station != null && savedPath != null) {
+                val finalSize = legacyFile?.length() ?: recordedBytes
                 repository.saveRecording(
                     RecordedClipEntity(
                         stationId = station.id,
                         stationName = station.nameSinhala,
-                        title = "${station.nameSinhala} • $readableTime",
-                        filePath = file.absolutePath,
+                        title = title,
+                        filePath = savedPath,
                         durationMs = durationMs,
-                        fileSizeBytes = file.length()
+                        fileSizeBytes = finalSize
                     )
                 )
             }
-        } else {
-            runCatching { file?.delete() }
         }
     }
 }

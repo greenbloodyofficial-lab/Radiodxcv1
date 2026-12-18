@@ -39,7 +39,7 @@ interface RadioBrowserApi {
                 .readTimeout(12, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
                     val request = chain.request().newBuilder()
-                        .header("User-Agent", "HelaWaveFM-Android/1.0")
+                        .header("User-Agent", "DXCRADIO/1.0 (Android)")
                         .build()
                     chain.proceed(request)
                 }

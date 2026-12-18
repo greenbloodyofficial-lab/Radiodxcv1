@@ -9,8 +9,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class LivePlaybackSnapshot(
     val activeStation: StationEntity? = null,
-    val playingClipTitle: String? = null,
-    val isPlayingClip: Boolean = false,
     val status: PlaybackStatus = PlaybackStatus.IDLE,
     val icyMetadata: String? = null,
     val bitrateInfo: String = "128 kbps • MP3",
@@ -19,7 +17,8 @@ data class LivePlaybackSnapshot(
     val sleepTimerRemainingSec: Int? = null,
     val isRecording: Boolean = false,
     val recordingSeconds: Int = 0,
-    val recordingStationName: String? = null
+    val recordingStationName: String? = null,
+    val sessionDataBytes: Long = 0L
 )
 
 object PlaybackStateBus {
@@ -31,14 +30,25 @@ object PlaybackStateBus {
 
     var onVolumeFadeRequested: ((Float) -> Unit)? = null
     var onPauseRequested: (() -> Unit)? = null
+    var onStopClipRequested: (() -> Unit)? = null
+    var onWidgetUpdateRequested: (() -> Unit)? = null
 
     fun init(context: Context) {
-        // Reserved for app-level bus initialization
         context.applicationContext
     }
 
     fun updateSnapshot(transform: (LivePlaybackSnapshot) -> LivePlaybackSnapshot) {
-        _snapshot.value = transform(_snapshot.value)
+        val old = _snapshot.value
+        val updated = transform(old)
+        _snapshot.value = updated
+        if (old.activeStation?.id != updated.activeStation?.id ||
+            old.activeStation?.isFavorite != updated.activeStation?.isFavorite ||
+            old.status != updated.status ||
+            old.icyMetadata != updated.icyMetadata ||
+            old.isRecording != updated.isRecording
+        ) {
+            onWidgetUpdateRequested?.invoke()
+        }
     }
 
     fun updateSpectrum(bars: List<Float>) {

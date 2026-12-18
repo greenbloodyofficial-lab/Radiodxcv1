@@ -3,12 +3,14 @@ package com.example.player
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
 import com.example.data.local.UserAudioPreferences
 
 class AudioEffectsManager {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentSessionId: Int = 0
     private var minEqLevelMb: Short = -1500
@@ -32,12 +34,9 @@ class AudioEffectsManager {
                     }
                 }
             }
-            runCatching {
-                bassBoost = BassBoost(0, sessionId)
-            }
-            runCatching {
-                loudnessEnhancer = LoudnessEnhancer(sessionId)
-            }
+            runCatching { bassBoost = BassBoost(0, sessionId) }
+            runCatching { virtualizer = Virtualizer(0, sessionId) }
+            runCatching { loudnessEnhancer = LoudnessEnhancer(sessionId) }
         }
 
         if (sessionChanged || lastAppliedPrefs != prefs) {
@@ -77,6 +76,18 @@ class AudioEffectsManager {
         }
 
         runCatching {
+            virtualizer?.let { virt ->
+                val shouldEnable = prefs.eqEnabled && prefs.virtualizerStrength > 0
+                if (virt.enabled != shouldEnable) {
+                    virt.enabled = shouldEnable
+                }
+                if (shouldEnable && virt.strengthSupported) {
+                    virt.setStrength(prefs.virtualizerStrength.coerceIn(0, 1000).toShort())
+                }
+            }
+        }
+
+        runCatching {
             loudnessEnhancer?.let { le ->
                 val shouldEnable = prefs.eqEnabled && prefs.loudnessGainMb > 0
                 if (le.enabled != shouldEnable) {
@@ -93,9 +104,11 @@ class AudioEffectsManager {
     fun release() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
+        runCatching { virtualizer?.release() }
         runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
+        virtualizer = null
         loudnessEnhancer = null
         currentSessionId = 0
         lastAppliedPrefs = null

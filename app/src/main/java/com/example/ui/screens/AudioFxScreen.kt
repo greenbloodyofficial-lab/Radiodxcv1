@@ -16,16 +16,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SpatialAudioOff
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -56,7 +59,7 @@ import com.example.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
 private val eqBandLabels = listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
-private val eqBandSinhala = listOf("ගැඹුරු බේස්", "පහළ මධ්‍යම", "කටහඬ", "පැහැදිලි බව", "උච්ච ස්වර")
+private val eqBandNames = listOf("Sub Bass", "Low Mid", "Vocal Clarity", "Presence", "Brilliance")
 
 @Composable
 fun AudioFxScreen(
@@ -64,9 +67,12 @@ fun AudioFxScreen(
     spectrumBars: List<Float>,
     onToggleEqEnabled: (Boolean) -> Unit,
     onSelectPreset: (EqualizerPreset) -> Unit,
+    onResetFlat: () -> Unit,
     onUpdateBand: (Int, Int) -> Unit,
     onUpdateBassBoost: (Int) -> Unit,
+    onUpdateVirtualizer: (Int) -> Unit,
     onUpdateLoudness: (Int) -> Unit,
+    onUpdateVolume: (Float) -> Unit,
     onToggleVisualizer: (Boolean) -> Unit,
     bottomContentPadding: Dp,
     modifier: Modifier = Modifier
@@ -77,104 +83,130 @@ fun AudioFxScreen(
 
     LazyColumn(
         contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 12.dp,
+            start = 14.dp,
+            end = 14.dp,
+            top = 10.dp,
             bottom = bottomContentPadding
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize()
     ) {
         item {
-            Column {
-                Text(
-                    text = "ශබ්ද පාලනය (Audio FX)",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "ධර්ම දේශනා හෝ සංගීතයට ගැළපෙන පරිදි ශබ්දය සකසන්න",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Audio FX & Equalizer",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tune 5-band EQ, Bass, Virtualizer & Master Gain",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onResetFlat,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, neon.primary.copy(alpha = 0.6f)),
+                    modifier = Modifier.testTag("reset_eq_button")
+                ) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, tint = neon.primary, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Reset", color = TextPrimary, fontSize = 12.sp)
+                }
             }
         }
 
-        // Live Spectrum Monitor Card
+        // Live Visualizer & Master Volume Card
         item {
             LiquidGlassSurface(isHighlighted = isPlaying) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.GraphicEq,
-                                contentDescription = null,
-                                tint = neon.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = neon.primary, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "සජීවී ශබ්ද තරංග (Visualizer)",
-                                color = TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp
-                            )
+                            Text("Live Spectrum Analyzer", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         }
                         Switch(
                             checked = prefs.visualizerEnabled,
                             onCheckedChange = onToggleVisualizer,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.Black,
-                                checkedTrackColor = neon.primary
-                            ),
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = neon.primary),
                             modifier = Modifier.testTag("visualizer_switch")
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Spacer(modifier = Modifier.height(10.dp))
                     NeonAudioVisualizer(
                         bars = spectrumBars,
                         isPlaying = isPlaying && prefs.visualizerEnabled,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(58.dp)
                     )
-                }
-            }
-        }
 
-        // Master Equalizer Card
-        item {
-            LiquidGlassSurface {
-                Column(modifier = Modifier.padding(16.dp)) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Equalizer,
-                                contentDescription = null,
-                                tint = neon.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = neon.primary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Player Master Volume", color = TextPrimary, fontSize = 13.sp)
+                        }
+                        Text(
+                            text = "${(prefs.playerVolume * 100).roundToInt()}%",
+                            color = neon.primary,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Slider(
+                        value = prefs.playerVolume,
+                        onValueChange = onUpdateVolume,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = neon.primary,
+                            activeTrackColor = neon.primary,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+                        ),
+                        modifier = Modifier.testTag("master_volume_slider")
+                    )
+                }
+            }
+        }
+
+        // 5-Band Equalizer Card
+        item {
+            LiquidGlassSurface {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Equalizer, contentDescription = null, tint = neon.primary, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
+                                Text("5-Band Equalizer", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Text(
-                                    text = "ඊක්වලයිසර් (5-Band EQ)",
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 16.sp
-                                )
-                                Text(
-                                    text = if (prefs.eqEnabled) "සක්‍රීයයි • ${prefs.eqPreset.sinhalaName}" else "අක්‍රීයයි",
+                                    text = if (prefs.eqEnabled) "Active • ${prefs.eqPreset.displayName}" else "Bypassed",
                                     color = TextSecondary,
-                                    fontSize = 12.sp
+                                    fontSize = 11.sp
                                 )
                             }
                         }
@@ -182,17 +214,13 @@ fun AudioFxScreen(
                         Switch(
                             checked = prefs.eqEnabled,
                             onCheckedChange = onToggleEqEnabled,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.Black,
-                                checkedTrackColor = neon.primary
-                            ),
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = neon.primary),
                             modifier = Modifier.testTag("eq_master_switch")
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    // Presets
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -207,7 +235,7 @@ fun AudioFxScreen(
                                 enabled = prefs.eqEnabled,
                                 label = {
                                     Text(
-                                        text = preset.sinhalaName,
+                                        text = preset.displayName,
                                         fontSize = 12.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -230,20 +258,19 @@ fun AudioFxScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    // 5 Frequency Band Sliders
                     eqBandLabels.forEachIndexed { index, freq ->
                         val dbVal = prefs.eqBandsDb.getOrElse(index) { 0 }
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        Column(modifier = Modifier.padding(vertical = 2.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "$freq • ${eqBandSinhala[index]}",
+                                    text = "$freq • ${eqBandNames[index]}",
                                     color = if (prefs.eqEnabled) TextPrimary else TextMuted,
-                                    fontSize = 13.sp
+                                    fontSize = 12.sp
                                 )
                                 Text(
                                     text = "${if (dbVal > 0) "+" else ""}$dbVal dB",
@@ -271,14 +298,12 @@ fun AudioFxScreen(
             }
         }
 
-        // Bass Boost & Loudness Card
+        // Bass Boost, Virtualizer & Loudness Card
         item {
             LiquidGlassSurface {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    LiquidGlassSectionHeader(
-                        title = "බේස් සහ ශබ්ද තීව්‍රතාව (Bass & Loudness)"
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
+                Column(modifier = Modifier.padding(14.dp)) {
+                    LiquidGlassSectionHeader(title = "Bass, Surround & Loudness")
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -286,25 +311,16 @@ fun AudioFxScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Speaker,
-                                contentDescription = null,
-                                tint = neon.secondary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.Speaker, contentDescription = null, tint = neon.secondary, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "ගැඹුරු බේස් (Bass Boost)",
-                                color = TextPrimary,
-                                fontSize = 14.sp
-                            )
+                            Text("Deep Bass Boost", color = TextPrimary, fontSize = 13.sp)
                         }
                         Text(
-                            text = "${(prefs.bassBoostStrength / 10)}%",
+                            text = "${prefs.bassBoostStrength / 10}%",
                             color = neon.secondary,
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 12.sp
                         )
                     }
                     Slider(
@@ -320,7 +336,36 @@ fun AudioFxScreen(
                         modifier = Modifier.testTag("bass_boost_slider")
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.SpatialAudioOff, contentDescription = null, tint = neon.primary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("3D Stereo Virtualizer", color = TextPrimary, fontSize = 13.sp)
+                        }
+                        Text(
+                            text = "${prefs.virtualizerStrength / 10}%",
+                            color = neon.primary,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Slider(
+                        value = prefs.virtualizerStrength.toFloat(),
+                        onValueChange = { onUpdateVirtualizer(it.roundToInt()) },
+                        valueRange = 0f..1000f,
+                        enabled = prefs.eqEnabled,
+                        colors = SliderDefaults.colors(
+                            thumbColor = neon.primary,
+                            activeTrackColor = neon.primary,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.14f)
+                        ),
+                        modifier = Modifier.testTag("virtualizer_slider")
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -328,25 +373,16 @@ fun AudioFxScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.SurroundSound,
-                                contentDescription = null,
-                                tint = neon.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Default.SurroundSound, contentDescription = null, tint = neon.secondary, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "ශබ්ද වර්ධකය (Loudness Boost)",
-                                color = TextPrimary,
-                                fontSize = 14.sp
-                            )
+                            Text("Loudness Enhancer", color = TextPrimary, fontSize = 13.sp)
                         }
                         Text(
                             text = "+${prefs.loudnessGainMb / 100} dB",
-                            color = neon.primary,
+                            color = neon.secondary,
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 12.sp
                         )
                     }
                     Slider(
@@ -355,8 +391,8 @@ fun AudioFxScreen(
                         valueRange = 0f..1200f,
                         enabled = prefs.eqEnabled,
                         colors = SliderDefaults.colors(
-                            thumbColor = neon.primary,
-                            activeTrackColor = neon.primary,
+                            thumbColor = neon.secondary,
+                            activeTrackColor = neon.secondary,
                             inactiveTrackColor = Color.White.copy(alpha = 0.14f)
                         ),
                         modifier = Modifier.testTag("loudness_slider")

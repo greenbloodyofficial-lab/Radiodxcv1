@@ -9,9 +9,11 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.remote.RadioBrowserApi
 import com.example.data.repository.RadioRepository
 import com.example.player.AudioEffectsManager
+import com.example.player.ClipPlayerManager
 import com.example.player.PlaybackStateBus
 import com.example.player.SleepTimerController
 import com.example.player.StreamRecorderManager
+import com.example.widget.RadioAppWidgetProvider
 
 class HelaWaveApp : Application() {
 
@@ -27,6 +29,8 @@ class HelaWaveApp : Application() {
         private set
     lateinit var streamRecorderManager: StreamRecorderManager
         private set
+    lateinit var clipPlayerManager: ClipPlayerManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -40,7 +44,10 @@ class HelaWaveApp : Application() {
         audioEffectsManager = AudioEffectsManager()
         sleepTimerController = SleepTimerController()
         streamRecorderManager = StreamRecorderManager(this, radioRepository)
+        clipPlayerManager = ClipPlayerManager(this)
         PlaybackStateBus.init(this)
+        PlaybackStateBus.onStopClipRequested = { clipPlayerManager.stopClip() }
+        PlaybackStateBus.onWidgetUpdateRequested = { RadioAppWidgetProvider.updateAllWidgets(this) }
         createNotificationChannels()
     }
 
@@ -79,8 +86,8 @@ class HelaWaveApp : Application() {
     }
 
     companion object {
-        const val CHANNEL_PLAYBACK = "helawave_playback"
-        const val CHANNEL_ALARM = "helawave_alarm"
-        const val CHANNEL_RECORDING = "helawave_recording"
+        const val CHANNEL_PLAYBACK = "dxcradio_playback"
+        const val CHANNEL_ALARM = "dxcradio_alarm"
+        const val CHANNEL_RECORDING = "dxcradio_recording"
     }
 }

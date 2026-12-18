@@ -1,10 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -12,6 +16,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +70,7 @@ import com.example.ui.theme.GlassBaseLow
 import com.example.ui.theme.GlassBaseMedium
 import com.example.ui.theme.GlassRimBright
 import com.example.ui.theme.GlassRimSoft
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LiveRed
 import com.example.ui.theme.LocalNeonPalette
 import com.example.ui.theme.TextPrimary
@@ -72,26 +80,41 @@ import kotlin.math.sin
 
 /**
  * iOS 26 Dark Frosted Liquid Glass container on AMOLED Black:
- * - High-contrast smoked glass backing so underlying content never muddies text
- * - Specular top-left highlight sheen + refractive neon rim border
+ * - Spring press-scale micro-interaction when clickable
+ * - Smoked glass backing so scrolling cards never muddy UI text
+ * - Specular top-left highlight sheen + animated neon rim border
  */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(26.dp),
+    shape: Shape = RoundedCornerShape(22.dp),
     isHighlighted: Boolean = false,
     isFrostedDock: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val neon = LocalNeonPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && onClick != null) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "glassPressScale"
+    )
+
+    val borderAlpha by animateColorAsState(
+        targetValue = if (isHighlighted) neon.primary.copy(alpha = 0.88f) else GlassRimBright,
+        animationSpec = tween(320),
+        label = "glassBorderAnim"
+    )
 
     val fillBrush = when {
         isFrostedDock -> Brush.verticalGradient(
-            colors = listOf(
-                DockFrostTop,
-                DockFrostBottom
-            )
+            colors = listOf(DockFrostTop, DockFrostBottom)
         )
         isHighlighted -> Brush.linearGradient(
             colors = listOf(
@@ -103,19 +126,16 @@ fun LiquidGlassSurface(
             end = Offset(600f, 600f)
         )
         else -> Brush.verticalGradient(
-            colors = listOf(
-                GlassBaseMedium,
-                GlassBaseLow
-            )
+            colors = listOf(GlassBaseMedium, GlassBaseLow)
         )
     }
 
     val borderBrush = if (isHighlighted || isFrostedDock) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.42f),
-                neon.primary.copy(alpha = if (isHighlighted) 0.85f else 0.45f),
-                neon.secondary.copy(alpha = 0.40f)
+                Color.White.copy(alpha = 0.45f),
+                borderAlpha,
+                neon.secondary.copy(alpha = 0.45f)
             )
         )
     } else {
@@ -129,13 +149,16 @@ fun LiquidGlassSurface(
     }
 
     val baseModifier = modifier
+        .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
         .clip(shape)
         .background(brush = fillBrush, shape = shape)
-        // Subtle top glass sheen overlay
         .background(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (isFrostedDock) 0.08f else 0.06f),
+                    Color.White.copy(alpha = if (isFrostedDock) 0.09f else 0.06f),
                     Color.Transparent
                 )
             ),
@@ -149,7 +172,13 @@ fun LiquidGlassSurface(
             shape = shape
         )
         .let { m ->
-            if (onClick != null) m.clickable(onClick = onClick) else m
+            if (onClick != null) {
+                m.clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = onClick
+                )
+            } else m
         }
 
     Box(modifier = baseModifier, content = content)
@@ -165,7 +194,7 @@ fun AmoledLiquidBackground(
     val infinite = rememberInfiniteTransition(label = "bgAura")
     val pulse by infinite.animateFloat(
         initialValue = 0.78f,
-        targetValue = 1.12f,
+        targetValue = 1.15f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 3600, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -185,11 +214,11 @@ fun AmoledLiquidBackground(
                             neon.primary.copy(alpha = intensity * pulse),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.22f, size.height * 0.10f),
-                        radius = size.width * 0.75f
+                        center = Offset(size.width * 0.20f, size.height * 0.08f),
+                        radius = size.width * 0.72f
                     ),
-                    radius = size.width * 0.75f,
-                    center = Offset(size.width * 0.22f, size.height * 0.10f)
+                    radius = size.width * 0.72f,
+                    center = Offset(size.width * 0.20f, size.height * 0.08f)
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -197,11 +226,11 @@ fun AmoledLiquidBackground(
                             neon.secondary.copy(alpha = (intensity * 0.8f) * pulse),
                             Color.Transparent
                         ),
-                        center = Offset(size.width * 0.86f, size.height * 0.30f),
-                        radius = size.width * 0.62f
+                        center = Offset(size.width * 0.88f, size.height * 0.26f),
+                        radius = size.width * 0.58f
                     ),
-                    radius = size.width * 0.62f,
-                    center = Offset(size.width * 0.86f, size.height * 0.30f)
+                    radius = size.width * 0.58f,
+                    center = Offset(size.width * 0.88f, size.height * 0.26f)
                 )
             },
         content = content
@@ -244,7 +273,7 @@ fun StationArtwork(
         label = "discAngle"
     )
 
-    val shape = if (rotateWhenPlaying) CircleShape else RoundedCornerShape(16.dp)
+    val shape = if (rotateWhenPlaying) CircleShape else RoundedCornerShape(14.dp)
     val tintColor = if (station != null) {
         stationAccentPalette[abs(station.id.hashCode()) % stationAccentPalette.size]
     } else {
@@ -274,7 +303,7 @@ fun StationArtwork(
                 width = if (isPlaying) 1.8.dp else 1.1.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        if (isPlaying) neon.primary else tintColor.copy(alpha = 0.7f),
+                        if (isPlaying) neon.primary else tintColor.copy(alpha = 0.75f),
                         if (isPlaying) neon.secondary else GlassRimSoft
                     )
                 ),
@@ -287,15 +316,13 @@ fun StationArtwork(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Guaranteed crisp base cover art
         Image(
             painter = painterResource(id = fallbackRes),
-            contentDescription = station?.nameSinhala ?: "රේඩියෝ කලා නිර්මාණය",
+            contentDescription = station?.nameSinhala ?: "DXCRADIO Artwork",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Tinted glass overlay + distinct station monogram badge when remote icon isn't loaded
         if (!hasLoadedRemoteImage && station != null) {
             Box(
                 modifier = Modifier
@@ -303,33 +330,43 @@ fun StationArtwork(
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                tintColor.copy(alpha = 0.28f),
+                                tintColor.copy(alpha = 0.30f),
                                 Color.Black.copy(alpha = 0.45f)
                             )
                         )
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                val badgeText = station.nameSinhala.trim().take(2)
-                if (size >= 44.dp && badgeText.isNotBlank()) {
+                val initials = station.nameSinhala
+                    .split(" ")
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.first().uppercase() }
+                    .ifBlank { "FM" }
+
+                if (size >= 38.dp) {
                     Surface(
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.62f),
-                        border = BorderStroke(1.dp, tintColor.copy(alpha = 0.75f))
+                        color = Color.Black.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, tintColor.copy(alpha = 0.8f))
                     ) {
                         Text(
-                            text = badgeText,
+                            text = initials,
                             color = TextPrimary,
-                            fontSize = if (size >= 60.dp) 15.sp else 11.sp,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = when {
+                                size >= 70.dp -> 16.sp
+                                size >= 46.dp -> 12.sp
+                                else -> 10.sp
+                            },
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
             }
         }
 
-        // Remote logo rendered only on verified Success (never blank/broken)
         if (painter != null) {
             Image(
                 painter = painter,
@@ -353,7 +390,7 @@ fun NeonAudioVisualizer(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = LinearEasing),
+            animation = tween(2400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "idlePhase"
@@ -369,7 +406,7 @@ fun NeonAudioVisualizer(
             val rawLevel = if (isPlaying) {
                 bars.getOrElse(i) { 0.1f }.coerceIn(0.08f, 1.0f)
             } else {
-                0.14f + 0.06f * sin(phase + i * 0.45f)
+                0.15f + 0.07f * sin(phase + i * 0.45f)
             }
 
             val barHeight = (size.height * rawLevel).coerceAtLeast(6f)
@@ -413,17 +450,17 @@ fun LiveBadgePill(
     val neon = LocalNeonPalette.current
     val infinite = rememberInfiniteTransition(label = "liveDot")
     val alpha by infinite.animateFloat(
-        initialValue = 0.4f,
+        initialValue = 0.35f,
         targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
         label = "dotAlpha"
     )
 
     val label = when {
-        isRecording -> "පටිගත වේ"
-        isBuffering -> "සම්බන්ධ වේ..."
-        isLive -> "සජීවී LIVE"
-        else -> "සූදානම්"
+        isRecording -> "REC LIVE"
+        isBuffering -> "CONNECTING"
+        isLive -> "ON AIR"
+        else -> "READY"
     }
 
     val dotColor = when {
@@ -435,11 +472,11 @@ fun LiveBadgePill(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.65f))
+        color = Color.Black.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.7f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -452,8 +489,9 @@ fun LiveBadgePill(
             Text(
                 text = label,
                 color = TextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
@@ -475,11 +513,11 @@ fun LiquidGlassSectionHeader(
             Text(
                 text = title,
                 color = TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
             )
             if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = subtitle,
                     color = TextPrimary.copy(alpha = 0.72f),

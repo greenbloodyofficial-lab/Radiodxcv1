@@ -1,6 +1,6 @@
 {
-  "name": "හෙළවේව් FM",
-  "description": "iOS 26 Liquid Glass සහ AMOLED Neon පෙනුමැති ශ්‍රී ලංකා සිංහල සහ බෞද්ධ ඔන්ලයින් රේඩියෝ ඇප් එක.",
+  "name": "DXCRADIO",
+  "description": "Sri Lankan Sinhala & Buddhist online radio player with iOS 26 Liquid Glass UI, AMOLED Black & Neon themes, Equalizer, Visualizer, Sleep Timer, Alarms, and Downloads/Radio recording.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

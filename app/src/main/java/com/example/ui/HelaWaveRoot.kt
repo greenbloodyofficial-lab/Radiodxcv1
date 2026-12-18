@@ -3,11 +3,15 @@ package com.example.ui
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +35,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
@@ -50,38 +56,46 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.model.PlaybackStatus
+import com.example.data.model.RecordedClipEntity
 import com.example.ui.components.AmoledLiquidBackground
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.StationArtwork
 import com.example.ui.screens.AddCustomStationDialog
 import com.example.ui.screens.AudioFxScreen
+import com.example.ui.screens.DhammaScheduleScreen
 import com.example.ui.screens.FullPlayerPane
 import com.example.ui.screens.LibraryAndAlarmsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StationsScreen
 import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LiveRed
 import com.example.ui.theme.LocalNeonPalette
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -92,6 +106,7 @@ import kotlinx.serialization.Serializable
 @Serializable object RouteAudioFx
 @Serializable object RouteAlarmsLibrary
 @Serializable object RouteSettings
+@Serializable object RouteDhammaSchedule
 
 private data class NavTab(
     val route: Any,
@@ -101,10 +116,10 @@ private data class NavTab(
 )
 
 private val appTabs = listOf(
-    NavTab(RouteStations, "නාලිකා", Icons.Default.Radio, "nav_stations"),
-    NavTab(RouteAudioFx, "ශබ්ද", Icons.Default.Equalizer, "nav_audio_fx"),
-    NavTab(RouteAlarmsLibrary, "එලාම්", Icons.Default.Alarm, "nav_alarms_library"),
-    NavTab(RouteSettings, "සැකසුම්", Icons.Default.Settings, "nav_settings")
+    NavTab(RouteStations, "Stations", Icons.Default.Radio, "nav_stations"),
+    NavTab(RouteAudioFx, "Audio FX", Icons.Default.Equalizer, "nav_audio_fx"),
+    NavTab(RouteAlarmsLibrary, "Timers", Icons.Default.Alarm, "nav_alarms_library"),
+    NavTab(RouteSettings, "Settings", Icons.Default.Settings, "nav_settings")
 )
 
 @Composable
@@ -140,6 +155,12 @@ fun HelaWaveRoot(
         }
     }
 
+    val openDhammaSchedule: () -> Unit = {
+        navController.navigate(RouteDhammaSchedule) {
+            launchSingleTop = true
+        }
+    }
+
     val isPlaying = uiState.playback.status == PlaybackStatus.PLAYING
     val neon = LocalNeonPalette.current
 
@@ -158,7 +179,6 @@ fun HelaWaveRoot(
                 }
             ) { _ ->
                 if (isWideScreen) {
-                    // Desktop Mode / Tablet Adaptive Split Layout
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -206,23 +226,28 @@ fun HelaWaveRoot(
                                 .weight(1.35f)
                                 .fillMaxHeight()
                         ) {
-                            HelaWaveNavHost(
+                            DxcradioNavHost(
                                 navController = navController,
                                 uiState = uiState,
                                 spectrumBars = spectrumBars,
                                 viewModel = viewModel,
                                 bottomContentPadding = 24.dp,
+                                onNavigateToTab = navigateToTab,
+                                onOpenDhammaSchedule = openDhammaSchedule,
                                 onOpenFullPlayer = { showFullPlayer = true },
                                 onOpenAddCustomDialog = { showAddCustomDialog = true },
+                                onShareStation = { station ->
+                                    val intent = viewModel.createShareStationIntent(station)
+                                    context.startActivity(Intent.createChooser(intent, "Share Radio Channel"))
+                                },
                                 onShareRecording = { clip ->
                                     viewModel.createShareRecordingIntent(clip)?.let { intent ->
-                                        context.startActivity(Intent.createChooser(intent, "පටිගත කිරීම බෙදාගන්න"))
+                                        context.startActivity(Intent.createChooser(intent, "Share Recording"))
                                     }
                                 }
                             )
                         }
 
-                        // Persistent Right Supporting Player Pane in Desktop Mode
                         LiquidGlassSurface(
                             isHighlighted = isPlaying,
                             shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
@@ -239,6 +264,9 @@ fun HelaWaveRoot(
                                 onPlayPause = viewModel::togglePlayPause,
                                 onNext = viewModel::playNextStation,
                                 onPrevious = viewModel::playPreviousStation,
+                                onRandomStation = viewModel::playRandomStation,
+                                onReconnectStream = viewModel::reconnectStream,
+                                onUpdateVolume = viewModel::setPlayerVolume,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onToggleRecording = viewModel::toggleRecording,
                                 onStartSleepTimer = viewModel::startSleepTimer,
@@ -246,44 +274,56 @@ fun HelaWaveRoot(
                                 onOpenEqualizer = { navigateToTab(RouteAudioFx) },
                                 onShareStation = { station ->
                                     val intent = viewModel.createShareStationIntent(station)
-                                    context.startActivity(Intent.createChooser(intent, "නාලිකාව බෙදාගන්න"))
+                                    context.startActivity(Intent.createChooser(intent, "Share Radio Channel"))
                                 },
-                                onToggleCarMode = viewModel::setCarModeDefault
+                                onToggleCarMode = viewModel::setCarModeDefault,
+                                onCycleTheme = viewModel::cycleNeonTheme
                             )
                         }
                     }
                 } else {
-                    // Phone Portrait Layout with Floating Liquid Glass Mini-Player + Capsule Bottom Bar
+                    var bottomDockHeightPx by remember { mutableIntStateOf(0) }
+                    val density = LocalDensity.current
+                    val measuredBottomPadding = with(density) {
+                        bottomDockHeightPx.toDp() + 24.dp
+                    }.coerceAtLeast(210.dp)
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .statusBarsPadding()
                     ) {
-                        HelaWaveNavHost(
+                        DxcradioNavHost(
                             navController = navController,
                             uiState = uiState,
                             spectrumBars = spectrumBars,
                             viewModel = viewModel,
-                            bottomContentPadding = 168.dp,
+                            bottomContentPadding = measuredBottomPadding,
+                            onNavigateToTab = navigateToTab,
+                            onOpenDhammaSchedule = openDhammaSchedule,
                             onOpenFullPlayer = { showFullPlayer = true },
                             onOpenAddCustomDialog = { showAddCustomDialog = true },
+                            onShareStation = { station ->
+                                val intent = viewModel.createShareStationIntent(station)
+                                context.startActivity(Intent.createChooser(intent, "Share Radio Channel"))
+                            },
                             onShareRecording = { clip ->
                                 viewModel.createShareRecordingIntent(clip)?.let { intent ->
-                                    context.startActivity(Intent.createChooser(intent, "පටිගත කිරීම බෙදාගන්න"))
+                                    context.startActivity(Intent.createChooser(intent, "Share Recording"))
                                 }
                             }
                         )
 
-                        // Floating Bottom Stack with smooth AMOLED fade scrim so scrolling cards never bleed through
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
+                                .onSizeChanged { bottomDockHeightPx = it.height }
                                 .background(
-                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    Brush.verticalGradient(
                                         colors = listOf(
                                             Color.Transparent,
-                                            Color(0xDD000000),
+                                            Color(0xE0000000),
                                             AmoledBlack
                                         )
                                     )
@@ -293,14 +333,15 @@ fun HelaWaveRoot(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .navigationBarsPadding()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 val activeStation = uiState.playback.activeStation
-                                if (activeStation != null || uiState.playback.isPlayingClip) {
+                                if (activeStation != null) {
                                     MiniPlayerCapsule(
                                         uiState = uiState,
                                         onTap = { showFullPlayer = true },
+                                        onToggleFavorite = { viewModel.toggleFavorite(activeStation.id) },
                                         onPlayPause = viewModel::togglePlayPause,
                                         onNext = viewModel::playNextStation
                                     )
@@ -319,11 +360,19 @@ fun HelaWaveRoot(
                 }
             }
 
-            // Full Player Modal Overlay for Compact Screens
             AnimatedVisibility(
                 visible = showFullPlayer && !isWideScreen,
-                enter = slideInVertically(initialOffsetY = { it }),
-                exit = slideOutVertically(targetOffsetY = { it })
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    initialOffsetY = { it }
+                ) + fadeIn(animationSpec = tween(220)),
+                exit = slideOutVertically(
+                    animationSpec = tween(240),
+                    targetOffsetY = { it }
+                ) + fadeOut(animationSpec = tween(180))
             ) {
                 BackHandler { showFullPlayer = false }
                 FullPlayerPane(
@@ -334,6 +383,9 @@ fun HelaWaveRoot(
                     onPlayPause = viewModel::togglePlayPause,
                     onNext = viewModel::playNextStation,
                     onPrevious = viewModel::playPreviousStation,
+                    onRandomStation = viewModel::playRandomStation,
+                    onReconnectStream = viewModel::reconnectStream,
+                    onUpdateVolume = viewModel::setPlayerVolume,
                     onToggleFavorite = viewModel::toggleFavorite,
                     onToggleRecording = viewModel::toggleRecording,
                     onStartSleepTimer = viewModel::startSleepTimer,
@@ -344,9 +396,10 @@ fun HelaWaveRoot(
                     },
                     onShareStation = { station ->
                         val intent = viewModel.createShareStationIntent(station)
-                        context.startActivity(Intent.createChooser(intent, "නාලිකාව බෙදාගන්න"))
+                        context.startActivity(Intent.createChooser(intent, "Share Radio Channel"))
                     },
-                    onToggleCarMode = viewModel::setCarModeDefault
+                    onToggleCarMode = viewModel::setCarModeDefault,
+                    onCycleTheme = viewModel::cycleNeonTheme
                 )
             }
         }
@@ -355,8 +408,8 @@ fun HelaWaveRoot(
     if (showAddCustomDialog) {
         AddCustomStationDialog(
             onDismiss = { showAddCustomDialog = false },
-            onConfirm = { name, url, freq, cat ->
-                viewModel.addCustomStation(name, url, freq, cat)
+            onConfirm = { name, url, freq, cat, logoUri ->
+                viewModel.addCustomStation(name, url, freq, cat, logoUri)
                 showAddCustomDialog = false
             }
         )
@@ -364,19 +417,24 @@ fun HelaWaveRoot(
 }
 
 @Composable
-private fun HelaWaveNavHost(
-    navController: androidx.navigation.NavHostController,
+private fun DxcradioNavHost(
+    navController: NavHostController,
     uiState: RadioMainUiState,
     spectrumBars: List<Float>,
     viewModel: RadioPlayerViewModel,
-    bottomContentPadding: androidx.compose.ui.unit.Dp,
+    bottomContentPadding: Dp,
+    onNavigateToTab: (Any) -> Unit,
+    onOpenDhammaSchedule: () -> Unit,
     onOpenFullPlayer: () -> Unit,
     onOpenAddCustomDialog: () -> Unit,
-    onShareRecording: (com.example.data.model.RecordedClipEntity) -> Unit
+    onShareStation: (com.example.data.model.StationEntity) -> Unit,
+    onShareRecording: (RecordedClipEntity) -> Unit
 ) {
     NavHost(
         navController = navController,
-        startDestination = RouteStations
+        startDestination = RouteStations,
+        enterTransition = { fadeIn(animationSpec = tween(220)) },
+        exitTransition = { fadeOut(animationSpec = tween(180)) }
     ) {
         composable<RouteStations> {
             StationsScreen(
@@ -386,12 +444,22 @@ private fun HelaWaveNavHost(
                 onSearchChange = viewModel::updateSearchQuery,
                 onPlayStation = viewModel::playStation,
                 onTogglePlayPause = viewModel::togglePlayPause,
+                onReconnectStream = viewModel::reconnectStream,
+                onRandomStation = viewModel::playRandomStation,
                 onToggleFavorite = viewModel::toggleFavorite,
+                onMoveStation = viewModel::moveStation,
+                onPickStationArtwork = viewModel::setStationArtworkFromPicker,
                 onDeleteCustomStation = viewModel::deleteCustomStation,
+                onShareStation = onShareStation,
                 onOpenFullPlayer = onOpenFullPlayer,
+                onOpenEqualizer = { onNavigateToTab(RouteAudioFx) },
+                onOpenAlarmsSleep = { onNavigateToTab(RouteAlarmsLibrary) },
+                onOpenDhammaSchedule = onOpenDhammaSchedule,
                 onOpenAddCustomDialog = onOpenAddCustomDialog,
                 onSyncDirectory = viewModel::syncDirectory,
                 onToggleRecording = viewModel::toggleRecording,
+                onToggleCompactMode = viewModel::setCompactGridMode,
+                onCycleTheme = viewModel::cycleNeonTheme,
                 bottomContentPadding = bottomContentPadding
             )
         }
@@ -401,9 +469,12 @@ private fun HelaWaveNavHost(
                 spectrumBars = spectrumBars,
                 onToggleEqEnabled = viewModel::setEqEnabled,
                 onSelectPreset = viewModel::selectEqPreset,
+                onResetFlat = viewModel::resetEqualizerFlat,
                 onUpdateBand = viewModel::updateEqBand,
                 onUpdateBassBoost = viewModel::setBassBoost,
+                onUpdateVirtualizer = viewModel::setVirtualizer,
                 onUpdateLoudness = viewModel::setLoudnessGain,
+                onUpdateVolume = viewModel::setPlayerVolume,
                 onToggleVisualizer = viewModel::setVisualizerEnabled,
                 bottomContentPadding = bottomContentPadding
             )
@@ -412,15 +483,30 @@ private fun HelaWaveNavHost(
             LibraryAndAlarmsScreen(
                 uiState = uiState,
                 onStartSleepTimer = viewModel::startSleepTimer,
+                onAddSleepMinutes = viewModel::addSleepMinutes,
                 onCancelSleepTimer = viewModel::cancelSleepTimer,
                 onToggleRecording = viewModel::toggleRecording,
                 onPlayRecording = viewModel::playRecording,
+                onPlayLocalTrack = viewModel::playLocalTrack,
+                onImportLocalAudio = viewModel::importLocalAudioUris,
+                onDeleteLocalTrack = viewModel::deleteLocalTrack,
+                onToggleClipPlayPause = viewModel::toggleClipPlayPause,
+                onSeekClipTo = viewModel::seekClipTo,
+                onSeekClipBy = viewModel::seekClipBy,
+                onNextLocalTrack = viewModel::playNextLocalTrack,
+                onPrevLocalTrack = viewModel::playPreviousLocalTrack,
+                onResumeLiveRadio = viewModel::stopClipAndResumeRadio,
+                onStopClipOnly = viewModel::stopClipOnly,
                 onRenameRecording = viewModel::renameRecording,
                 onShareRecording = onShareRecording,
                 onDeleteRecording = viewModel::deleteRecording,
                 onAddAlarm = viewModel::addOrUpdateAlarm,
                 onToggleAlarm = viewModel::toggleAlarm,
                 onDeleteAlarm = viewModel::deleteAlarm,
+                onAddScheduledRecording = viewModel::addScheduledRecording,
+                onToggleScheduledRecording = viewModel::toggleScheduledRecording,
+                onDeleteScheduledRecording = viewModel::deleteScheduledRecording,
+                onOpenDhammaSchedule = onOpenDhammaSchedule,
                 bottomContentPadding = bottomContentPadding
             )
         }
@@ -429,9 +515,27 @@ private fun HelaWaveNavHost(
                 uiState = uiState,
                 onSelectNeonTheme = viewModel::setNeonTheme,
                 onToggleVisualizer = viewModel::setVisualizerEnabled,
+                onToggleCompactMode = viewModel::setCompactGridMode,
+                onToggleAutoReconnect = viewModel::setAutoReconnect,
+                onToggleWifiOnly = viewModel::setWifiOnlyStreaming,
+                onToggleAutoPauseNoisy = viewModel::setAutoPauseOnNoisy,
+                onResetDataUsage = viewModel::resetDataUsageCounter,
                 onToggleCarMode = viewModel::setCarModeDefault,
                 onSyncDirectory = viewModel::syncDirectory,
                 onOpenAddCustomDialog = onOpenAddCustomDialog,
+                onOpenEqualizer = { onNavigateToTab(RouteAudioFx) },
+                onOpenTimers = { onNavigateToTab(RouteAlarmsLibrary) },
+                onOpenDhammaSchedule = onOpenDhammaSchedule,
+                bottomContentPadding = bottomContentPadding
+            )
+        }
+        composable<RouteDhammaSchedule> {
+            DhammaScheduleScreen(
+                showBackButton = true,
+                onBack = { navController.popBackStack() },
+                onPlayStationById = viewModel::playStationById,
+                onSetProgramAlarm = viewModel::setDhammaProgramAlarm,
+                onScheduleProgramRecord = viewModel::scheduleDhammaProgramAutoRecord,
                 bottomContentPadding = bottomContentPadding
             )
         }
@@ -442,6 +546,7 @@ private fun HelaWaveNavHost(
 private fun MiniPlayerCapsule(
     uiState: RadioMainUiState,
     onTap: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
@@ -462,23 +567,19 @@ private fun MiniPlayerCapsule(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             StationArtwork(
                 station = station,
-                size = 40.dp,
+                size = 38.dp,
                 isPlaying = isPlaying,
                 rotateWhenPlaying = true
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (uiState.playback.isPlayingClip) {
-                        uiState.playback.playingClipTitle ?: "පටිගත කිරීම"
-                    } else {
-                        station?.nameSinhala ?: ""
-                    },
+                    text = station?.nameSinhala ?: "DXCRADIO",
                     color = TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -486,14 +587,35 @@ private fun MiniPlayerCapsule(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = uiState.playback.icyMetadata
-                        ?: station?.frequency
-                        ?: "සජීවී විකාශනය",
+                    text = when {
+                        uiState.clipPlayback.activeTrackId != null && uiState.clipPlayback.isPlaying ->
+                            "Local MP3 • ${uiState.clipPlayback.title.orEmpty()}"
+                        uiState.clipPlayback.activeClipId != null && uiState.clipPlayback.isPlaying ->
+                            "Playing saved clip • ${uiState.clipPlayback.title.orEmpty()}"
+                        uiState.playback.icyMetadata != null ->
+                            uiState.playback.icyMetadata
+                        else ->
+                            station?.frequency ?: "Live Stream"
+                    },
                     color = neon.primary,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (station != null) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag("mini_favorite_button")
+                ) {
+                    Icon(
+                        imageVector = if (station.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = "Favorite",
+                        tint = if (station.isFavorite) LiveRed else TextSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
 
             IconButton(
@@ -509,7 +631,7 @@ private fun MiniPlayerCapsule(
                 } else {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "නවත්වන්න" else "වාදනය කරන්න",
+                        contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = TextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
@@ -522,7 +644,7 @@ private fun MiniPlayerCapsule(
             ) {
                 Icon(
                     imageVector = Icons.Default.SkipNext,
-                    contentDescription = "ඊළඟ නාලිකාව",
+                    contentDescription = "Next Channel",
                     tint = TextSecondary,
                     modifier = Modifier.size(22.dp)
                 )

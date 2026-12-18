@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "HelaWaveFM"
+rootProject.name = "DXCRADIO"
 
 include(":app")

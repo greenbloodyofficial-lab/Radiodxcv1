@@ -1,9 +1,10 @@
 <resources>
-    <string name="app_name">හෙළවේව් FM</string>
-    <string name="notification_channel_playback">සජීවී රේඩියෝ විකාශනය</string>
-    <string name="notification_channel_playback_desc">පසුබිමේ රේඩියෝ නාලිකා වාදනය වීමේ පාලන පුවරුව</string>
-    <string name="notification_channel_alarm">රේඩියෝ එලාමය</string>
-    <string name="notification_channel_alarm_desc">උදෑසන සිංහල සහ බෞද්ධ රේඩියෝ එලාම් දැනුම්දීම්</string>
-    <string name="notification_channel_recording">සජීවී පටිගත කිරීම</string>
-    <string name="notification_channel_recording_desc">රේඩියෝ විකාශන පටිගත වීමේ තත්ත්වය</string>
+    <string name="app_name">DXCRADIO</string>
+    <string name="widget_description">DXCRADIO Live Sinhala &amp; Buddhist Radio Controller</string>
+    <string name="notification_channel_playback">DXCRADIO Live Playback</string>
+    <string name="notification_channel_playback_desc">Lock screen and notification media controls for live radio</string>
+    <string name="notification_channel_alarm">DXCRADIO Wake-Up Alarm</string>
+    <string name="notification_channel_alarm_desc">Scheduled Sri Lankan Sinhala &amp; Buddhist radio alarms</string>
+    <string name="notification_channel_recording">DXCRADIO Live Recording</string>
+    <string name="notification_channel_recording_desc">Status for live stream recordings saved to Downloads/Radio</string>
 </resources>

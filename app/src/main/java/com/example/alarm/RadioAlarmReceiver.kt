@@ -19,9 +19,9 @@ class RadioAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val alarmId = intent.getIntExtra(EXTRA_ALARM_ID, -1)
         val stationId = intent.getStringExtra(EXTRA_STATION_ID) ?: "rangiri_sl"
-        val stationName = intent.getStringExtra(EXTRA_STATION_NAME) ?: "රංගිරි ශ්‍රී ලංකා"
+        val stationName = intent.getStringExtra(EXTRA_STATION_NAME) ?: "Rangiri Sri Lanka"
 
-        RadioPlaybackService.playStation(context, stationId)
+        RadioPlaybackService.playStationFromBackground(context, stationId)
         postWakeupNotification(context, stationName)
 
         if (alarmId > 0) {
@@ -55,8 +55,8 @@ class RadioAlarmReceiver : BroadcastReceiver() {
 
         val notification = NotificationCompat.Builder(context, HelaWaveApp.CHANNEL_ALARM)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("සුබ උදෑසනක්! • හෙළවේව් FM")
-            .setContentText("$stationName දැන් සජීවීව විකාශනය වේ")
+            .setContentTitle("Good Morning! • DXCRADIO")
+            .setContentText("Now streaming $stationName live")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openPi)

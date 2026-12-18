@@ -45,18 +45,18 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk HelaWaveFM.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk DXCRADIO.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HelaWaveFM-APK
-          path: HelaWaveFM.apk
+          name: DXCRADIO-APK
+          path: DXCRADIO.apk
 
       - name: Release APK on GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: HelaWave FM v1.0.${{ github.run_number }}
-          body: "හෙළවේව් FM (HelaWave FM) — ශ්‍රී ලංකා සිංහල සහ බෞද්ධ ඔන්ලයින් රේඩියෝ APK ගොනුව."
-          files: HelaWaveFM.apk
+          name: DXCRADIO v1.0.${{ github.run_number }}
+          body: "DXCRADIO (com.dxc.radio) — Sri Lankan Sinhala & Buddhist Online Radio APK."
+          files: DXCRADIO.apk

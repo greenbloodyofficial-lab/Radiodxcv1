@@ -5,9 +5,11 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.RadioDao
 import com.example.data.local.UserAudioPreferences
 import com.example.data.model.EqualizerPreset
+import com.example.data.model.LocalAudioTrackEntity
 import com.example.data.model.NeonThemePreset
 import com.example.data.model.RadioAlarmEntity
 import com.example.data.model.RecordedClipEntity
+import com.example.data.model.ScheduledRecordingEntity
 import com.example.data.model.StationCategory
 import com.example.data.model.StationEntity
 import com.example.data.remote.RadioBrowserApi
@@ -25,11 +27,28 @@ class RadioRepository(
     val stationsFlow: Flow<List<StationEntity>> = dao.observeAllStations()
     val alarmsFlow: Flow<List<RadioAlarmEntity>> = dao.observeAlarms()
     val recordingsFlow: Flow<List<RecordedClipEntity>> = dao.observeRecordings()
+    val scheduledRecordingsFlow: Flow<List<ScheduledRecordingEntity>> = dao.observeScheduledRecordings()
+    val localTracksFlow: Flow<List<LocalAudioTrackEntity>> = dao.observeLocalTracks()
     val preferencesFlow: Flow<UserAudioPreferences> = prefs.preferencesFlow
 
     suspend fun ensureSeeded() {
         withContext(Dispatchers.IO) {
-            dao.insertStationsIgnore(HelaWaveDatabase.curatedSinhalaBuddhistStations)
+            val existingById = dao.getAllStationsOnce().associateBy { it.id }
+            for (curated in HelaWaveDatabase.curatedSinhalaBuddhistStations) {
+                val old = existingById[curated.id]
+                if (old == null) {
+                    dao.upsertStation(curated)
+                } else {
+                    dao.upsertStation(
+                        curated.copy(
+                            isFavorite = old.isFavorite,
+                            lastPlayedAt = old.lastPlayedAt,
+                            artworkUrl = old.artworkUrl ?: curated.artworkUrl,
+                            sortOrder = old.sortOrder
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -42,10 +61,20 @@ class RadioRepository(
 
             var updatedCount = 0
             val newStations = mutableListOf<StationEntity>()
+            var nextSort = (existing.maxOfOrNull { it.sortOrder } ?: 100) + 1
 
             for (dto in filtered) {
                 val cleanUrl = dto.urlResolved.ifBlank { dto.url }.trim()
-                if (!cleanUrl.startsWith("http")) continue
+                val lowerUrl = cleanUrl.lowercase()
+                if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) continue
+                if (lowerUrl.contains("listen2myradio.com") ||
+                    lowerUrl.endsWith(".html") ||
+                    lowerUrl.endsWith(".php") ||
+                    lowerUrl.endsWith(".pls") ||
+                    lowerUrl.endsWith(".asx")
+                ) {
+                    continue
+                }
                 if (dto.lastCheckOk != 1) continue
 
                 val safeFavicon = dto.favicon
@@ -62,11 +91,17 @@ class RadioRepository(
 
                 if (matchedExisting != null) {
                     if (!matchedExisting.isCustom && matchedExisting.streamUrl != cleanUrl) {
+                        val shouldReplacePrimary = matchedExisting.streamUrl.isBlank()
+                        val updatedFallback = if (shouldReplacePrimary) {
+                            matchedExisting.fallbackUrl
+                        } else {
+                            matchedExisting.fallbackUrl ?: cleanUrl
+                        }
                         dao.upsertStation(
                             matchedExisting.copy(
-                                fallbackUrl = matchedExisting.streamUrl,
-                                streamUrl = cleanUrl,
-                                artworkUrl = safeFavicon ?: matchedExisting.artworkUrl,
+                                streamUrl = if (shouldReplacePrimary) cleanUrl else matchedExisting.streamUrl,
+                                fallbackUrl = updatedFallback,
+                                artworkUrl = matchedExisting.artworkUrl ?: safeFavicon,
                                 bitrateKbps = dto.bitrate.takeIf { it > 0 } ?: matchedExisting.bitrateKbps,
                                 codec = dto.codec.ifBlank { matchedExisting.codec }
                             )
@@ -81,13 +116,13 @@ class RadioRepository(
                     val category = inferCategory(dto)
                     newStations += StationEntity(
                         id = "rb_${dto.stationUuid.ifBlank { UUID.randomUUID().toString() }}",
-                        nameSinhala = localizeCommonStationName(dto.name.trim()),
+                        nameSinhala = dto.name.trim(),
                         subtitleSinhala = when (category) {
-                            StationCategory.BUDDHIST -> "ශ්‍රී ලංකා බෞද්ධ සජීවී විකාශය"
-                            StationCategory.NEWS_TALK -> "සිංහල ප්‍රවෘත්ති සහ සාකච්ඡා"
-                            else -> "ශ්‍රී ලංකා සිංහල FM විකාශය"
+                            StationCategory.BUDDHIST -> "Sri Lanka Buddhist Live Stream"
+                            StationCategory.NEWS_TALK -> "Sinhala News & Talk Radio"
+                            else -> "Sri Lanka Sinhala FM Stream"
                         },
-                        frequency = if (dto.bitrate > 0) "${dto.bitrate} kbps" else "ඔන්ලයින්",
+                        frequency = if (dto.bitrate > 0) "${dto.bitrate} kbps" else "Online",
                         categoryName = category.name,
                         streamUrl = cleanUrl,
                         artworkUrl = safeFavicon,
@@ -95,7 +130,7 @@ class RadioRepository(
                         codec = dto.codec.ifBlank { "MP3" },
                         isFavorite = false,
                         isCustom = false,
-                        sortOrder = 200
+                        sortOrder = nextSort++
                     )
                 }
             }
@@ -122,7 +157,8 @@ class RadioRepository(
             "hiru", "sirasa", "neth", "shaa", "siyatha", "derana", "lakhanda",
             "rangiri", "shraddha", "lakviru", "waharaka", "damsara", "shree",
             "ran fm", "y fm", "city fm", "rhythm", "slbc", "swadeshiya", "welanda",
-            "lak fm", "sitha", "mihira"
+            "lak fm", "sitha", "mihira", "kandurata", "rajarata", "classic",
+            "parani", "radio plus", "kothmale", "v fm", "laksara", "freefm"
         )
         return includedKeywords.any { combined.contains(it) }
     }
@@ -132,41 +168,44 @@ class RadioRepository(
         return when {
             listOf("buddh", "dhamma", "dharma", "pirith", "rangiri", "shraddha", "lakviru", "waharaka", "damsara")
                 .any { combined.contains(it) } -> StationCategory.BUDDHIST
-            listOf("news", "neth", "lakhanda", "slbc", "talk", "swadeshiya")
+            listOf("news", "neth", "lakhanda", "slbc", "talk", "swadeshiya", "kothmale")
                 .any { combined.contains(it) } -> StationCategory.NEWS_TALK
             else -> StationCategory.SINHALA_MUSIC
         }
     }
 
-    private fun namesMatch(sinhalaName: String, remoteName: String): Boolean {
+    private fun namesMatch(localName: String, remoteName: String): Boolean {
+        val l = localName.lowercase()
         val r = remoteName.lowercase()
         return when {
-            sinhalaName.contains("හිරු") && r.contains("hiru") -> true
-            sinhalaName.contains("සිරස") && r.contains("sirasa") -> true
-            sinhalaName.contains("නෙත්") && r.contains("neth") -> true
-            sinhalaName.contains("ෂා") && r.contains("shaa") -> true
-            sinhalaName.contains("සියත") && r.contains("siyatha") -> true
-            sinhalaName.contains("දෙරණ") && r.contains("derana") -> true
-            sinhalaName.contains("ලක්හඬ") && r.contains("lakhanda") -> true
-            sinhalaName.contains("රංගිරි") && r.contains("rangiri") -> true
-            sinhalaName.contains("ශ්‍රද්ධා") && (r.contains("shraddha") || r.contains("lakviru")) -> true
-            sinhalaName.contains("බුඩිස්ට්") && r.contains("buddhist") -> true
-            sinhalaName.contains("වහරක") && r.contains("waharaka") -> true
-            sinhalaName.contains("ශ්‍රී FM") && r.contains("shree") -> true
+            l.contains("hiru") && r.contains("hiru") -> true
+            l.contains("sirasa") && r.contains("sirasa") -> true
+            l.contains("neth") && r.contains("neth") -> true
+            l.contains("shaa") && r.contains("shaa") -> true
+            l.contains("siyatha") && r.contains("siyatha") -> true
+            l.contains("derana") && r.contains("derana") -> true
+            l.contains("lakhanda") && r.contains("lakhanda") -> true
+            l.contains("rangiri") && r.contains("rangiri") -> true
+            l.contains("shraddha") && (r.contains("shraddha") || r.contains("lakviru")) -> true
+            l.contains("buddhist") && r.contains("buddhist") -> true
+            l.contains("waharaka") && r.contains("waharaka") -> true
+            l.contains("shree") && r.contains("shree") -> true
+            l.contains("sitha") && r.contains("sitha") -> true
+            l.contains("ran fm") && r.contains("ran fm") -> true
+            l.contains("city fm") && r.contains("city fm") -> true
+            l.contains("y fm") && r.contains("y fm") -> true
+            l.contains("rhythm") && r.contains("rhythm") -> true
+            l.contains("slbc") && (r.contains("slbc") || r.contains("swadeshiya")) -> true
+            l.contains("kandurata") && r.contains("kandurata") -> true
+            l.contains("rajarata") && r.contains("rajarata") -> true
+            l.contains("classic") && r.contains("classic") -> true
+            l.contains("radio plus") && r.contains("radio plus") -> true
+            l.contains("parani") && r.contains("parani") -> true
+            l.contains("kothmale") && r.contains("kothmale") -> true
+            l.contains("v fm") && r.contains("v fm") -> true
+            l.contains("laksara") && r.contains("laksara") -> true
+            l.contains("freefm") && r.contains("freefm") -> true
             else -> false
-        }
-    }
-
-    private fun localizeCommonStationName(raw: String): String {
-        val lower = raw.lowercase()
-        return when {
-            lower.contains("sitha") -> "සිත FM ($raw)"
-            lower.contains("ran fm") -> "රන් FM ($raw)"
-            lower.contains("city fm") -> "සිටි FM ($raw)"
-            lower.contains("rhythm") -> "රිදම් FM ($raw)"
-            lower.contains("y fm") -> "Y FM ($raw)"
-            lower.contains("buddhist") -> "බෞද්ධ ගුවන්විදුලිය ($raw)"
-            else -> raw
         }
     }
 
@@ -179,22 +218,40 @@ class RadioRepository(
         prefs.setLastStationId(stationId)
     }
 
+    suspend fun updateStationArtwork(stationId: String, artworkUri: String?) = withContext(Dispatchers.IO) {
+        dao.updateStationArtwork(stationId, artworkUri)
+    }
+
+    suspend fun moveStationInOrder(stationId: String, moveUp: Boolean) = withContext(Dispatchers.IO) {
+        val current = dao.getAllStationsOnce().toMutableList()
+        val idx = current.indexOfFirst { it.id == stationId }
+        if (idx == -1) return@withContext
+        val targetIdx = if (moveUp) idx - 1 else idx + 1
+        if (targetIdx !in current.indices) return@withContext
+        val item = current.removeAt(idx)
+        current.add(targetIdx, item)
+        dao.updateStationsOrder(current.map { it.id })
+    }
+
     suspend fun addCustomStation(
         name: String,
         streamUrl: String,
         frequency: String,
-        category: StationCategory
+        category: StationCategory,
+        artworkUrl: String? = null
     ): StationEntity = withContext(Dispatchers.IO) {
+        val minOrder = (dao.getAllStationsOnce().minOfOrNull { it.sortOrder } ?: 1) - 1
         val station = StationEntity(
             id = "custom_${UUID.randomUUID()}",
             nameSinhala = name.trim(),
-            subtitleSinhala = "පරිශීලක අභිරුචි නාලිකාව",
-            frequency = frequency.ifBlank { "අභිරුචි URL" },
+            subtitleSinhala = "Custom User Stream",
+            frequency = frequency.ifBlank { "Custom URL" },
             categoryName = category.name,
             streamUrl = streamUrl.trim(),
+            artworkUrl = artworkUrl,
             isFavorite = true,
             isCustom = true,
-            sortOrder = 50
+            sortOrder = minOrder.coerceAtLeast(0)
         )
         dao.upsertStation(station)
         station
@@ -208,7 +265,6 @@ class RadioRepository(
         dao.getStationById(id)
     }
 
-    // Alarms
     suspend fun saveAlarm(alarm: RadioAlarmEntity): Int = withContext(Dispatchers.IO) {
         dao.upsertAlarm(alarm).toInt()
     }
@@ -229,6 +285,27 @@ class RadioRepository(
         dao.getEnabledAlarmsOnce()
     }
 
+    // Scheduled Auto-Recordings
+    suspend fun saveScheduledRecording(item: ScheduledRecordingEntity): Int = withContext(Dispatchers.IO) {
+        dao.upsertScheduledRecording(item).toInt()
+    }
+
+    suspend fun setScheduledRecordingEnabled(id: Int, enabled: Boolean) = withContext(Dispatchers.IO) {
+        dao.setScheduledRecordingEnabled(id, enabled)
+    }
+
+    suspend fun deleteScheduledRecording(id: Int) = withContext(Dispatchers.IO) {
+        dao.deleteScheduledRecording(id)
+    }
+
+    suspend fun getScheduledRecordingById(id: Int): ScheduledRecordingEntity? = withContext(Dispatchers.IO) {
+        dao.getScheduledRecordingById(id)
+    }
+
+    suspend fun getEnabledScheduledRecordings(): List<ScheduledRecordingEntity> = withContext(Dispatchers.IO) {
+        dao.getEnabledScheduledRecordingsOnce()
+    }
+
     // Recordings
     suspend fun saveRecording(clip: RecordedClipEntity): Long = withContext(Dispatchers.IO) {
         dao.insertRecording(clip)
@@ -239,17 +316,32 @@ class RadioRepository(
     }
 
     suspend fun deleteRecording(clip: RecordedClipEntity) = withContext(Dispatchers.IO) {
-        runCatching { java.io.File(clip.filePath).delete() }
         dao.deleteRecording(clip.id)
     }
 
-    // Preferences
+    // Local Audio Tracks
+    suspend fun addLocalTrack(track: LocalAudioTrackEntity): Long = withContext(Dispatchers.IO) {
+        dao.insertLocalTrack(track)
+    }
+
+    suspend fun deleteLocalTrack(id: Int) = withContext(Dispatchers.IO) {
+        dao.deleteLocalTrack(id)
+    }
+
     suspend fun setNeonTheme(preset: NeonThemePreset) = prefs.setNeonTheme(preset)
     suspend fun setEqEnabled(enabled: Boolean) = prefs.setEqEnabled(enabled)
     suspend fun setEqualizerState(preset: EqualizerPreset, bandsDb: List<Int>) =
         prefs.setEqualizerState(preset, bandsDb)
     suspend fun setBassBoost(strength: Int) = prefs.setBassBoost(strength)
+    suspend fun setVirtualizer(strength: Int) = prefs.setVirtualizer(strength)
     suspend fun setLoudnessGain(gainMb: Int) = prefs.setLoudnessGain(gainMb)
+    suspend fun setPlayerVolume(volume: Float) = prefs.setPlayerVolume(volume)
     suspend fun setVisualizerEnabled(enabled: Boolean) = prefs.setVisualizerEnabled(enabled)
     suspend fun setCarModeDefault(enabled: Boolean) = prefs.setCarModeDefault(enabled)
+    suspend fun setCompactGridMode(compact: Boolean) = prefs.setCompactGridMode(compact)
+    suspend fun setAutoReconnect(enabled: Boolean) = prefs.setAutoReconnect(enabled)
+    suspend fun setWifiOnlyStreaming(enabled: Boolean) = prefs.setWifiOnlyStreaming(enabled)
+    suspend fun setAutoPauseOnNoisy(enabled: Boolean) = prefs.setAutoPauseOnNoisy(enabled)
+    suspend fun addDataBytesUsed(deltaBytes: Long) = prefs.addDataBytesUsed(deltaBytes)
+    suspend fun resetDataBytesUsed() = prefs.resetDataBytesUsed()
 }

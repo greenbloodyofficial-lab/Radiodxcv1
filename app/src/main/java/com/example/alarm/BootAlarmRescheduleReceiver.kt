@@ -17,6 +17,9 @@ class BootAlarmRescheduleReceiver : BroadcastReceiver() {
             try {
                 val alarms = app?.radioRepository?.getEnabledAlarms().orEmpty()
                 alarms.forEach { RadioAlarmScheduler.schedule(context, it) }
+
+                val scheduledRecs = app?.radioRepository?.getEnabledScheduledRecordings().orEmpty()
+                scheduledRecs.forEach { ScheduledRecordingScheduler.schedule(context, it) }
             } finally {
                 pendingResult.finish()
             }
