@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">හෙළවේව් FM</string>
+    <string name="notification_channel_playback">සජීවී රේඩියෝ විකාශනය</string>
+    <string name="notification_channel_playback_desc">පසුබිමේ රේඩියෝ නාලිකා වාදනය වීමේ පාලන පුවරුව</string>
+    <string name="notification_channel_alarm">රේඩියෝ එලාමය</string>
+    <string name="notification_channel_alarm_desc">උදෑසන සිංහල සහ බෞද්ධ රේඩියෝ එලාම් දැනුම්දීම්</string>
+    <string name="notification_channel_recording">සජීවී පටිගත කිරීම</string>
+    <string name="notification_channel_recording_desc">රේඩියෝ විකාශන පටිගත වීමේ තත්ත්වය</string>
+</resources>

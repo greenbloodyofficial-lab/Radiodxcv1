@@ -1,0 +1,8 @@
+{
+  "name": "හෙළවේව් FM",
+  "description": "iOS 26 Liquid Glass සහ AMOLED Neon පෙනුමැති ශ්‍රී ලංකා සිංහල සහ බෞද්ධ ඔන්ලයින් රේඩියෝ ඇප් එක.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
